@@ -112,3 +112,12 @@ InitTestScene*.unity*
 
 # Auto-generated cache in Assets folder
 /[Aa]ssets/[Ss]ceneDependencyCache*
+
+# RL-Tag
+/[Bb]uilds/
+python/.venv/
+__pycache__/
+*.egg-info/
+python/runs/
+
+.gitignore

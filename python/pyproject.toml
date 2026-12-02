@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dogtag"
+version = "0.1.0"
+description = "Gymnasium and PettingZoo environments for two dogs playing tag in Unity ML-Agents"
+# mlagents-envs only supports Python 3.10.
+requires-python = ">=3.10,<3.11"
+dependencies = [
+    "gymnasium>=1.0",
+    "numpy>=1.23",
+    "pettingzoo>=1.24",
+    # The Python side of com.unity.ml-agents 4.2.0 (release/4.2.0). PyPI's mlagents-envs 1.1.0 still
+    # uses gym instead of gymnasium.
+    "mlagents-envs @ git+https://github.com/Unity-Technologies/ml-agents.git@82ce4998f18bbe05eb3de834cace09fc6564ba8e#subdirectory=ml-agents-envs",
+]
+
+[project.optional-dependencies]
+# PPO training and self-play (python -m dogtag.train).
+train = [
+    "stable-baselines3>=2.3",
+    "tensorboard>=2.14",
+    "threadpoolctl>=3.1",
+]
+
+[tool.setuptools]
+packages = ["dogtag"]
