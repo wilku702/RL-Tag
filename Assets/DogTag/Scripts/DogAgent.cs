@@ -80,6 +80,8 @@ namespace DogTag
         readonly float[] m_Rays = new float[RayCount];
         readonly RaycastHit[] m_Hits = new RaycastHit[16];
         float m_GaitPhase;
+        Vector3 m_AvoidHeading;
+        float m_AvoidUntil;
 
         public void ResetState(bool isIt)
         {
@@ -93,6 +95,7 @@ namespace DogTag
         {
             IsIt = isIt;
             FrozenTime = frozenTime;
+            m_AvoidUntil = 0f;
             Body.SetRole(isIt, frozenTime > 0f);
         }
 
@@ -171,29 +174,30 @@ namespace DogTag
             }
         }
 
-        Vector3 RayOrigin => new Vector3(Body.Position.x, Arena.FloorY + k_RayHeight, Body.Position.z);
+        Vector3 RayOrigin => new Vector3(Body.Position.x, Arena.GroundHeight(Body.Position) + k_RayHeight, Body.Position.z);
 
         Vector3 RayDirection(int i) => Quaternion.Euler(0f, i * 360f / RayCount, 0f) * Body.HeadingForward;
 
-        /// <summary>Fills <see cref="m_Rays"/> with distances (metres) to the nearest static
-        /// collider. Dogs are skipped: every dog part has a rigidbody, scenery never does.</summary>
+        /// <summary>Fills <see cref="m_Rays"/> with distances (metres) to the nearest scenery
+        /// collider, including the movable gate. Dogs are skipped.</summary>
         void CastRays()
         {
             var origin = RayOrigin;
             var length = Arena.RayLength;
             for (var i = 0; i < RayCount; i++)
             {
-                m_Rays[i] = NearestStatic(origin, RayDirection(i), length);
+                m_Rays[i] = NearestScenery(origin, RayDirection(i), length);
             }
         }
 
-        float NearestStatic(Vector3 origin, Vector3 direction, float length)
+        float NearestScenery(Vector3 origin, Vector3 direction, float length)
         {
             var nearest = length;
             var count = Physics.RaycastNonAlloc(origin, direction, m_Hits, length, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             for (var h = 0; h < count; h++)
             {
-                if (m_Hits[h].collider.attachedRigidbody == null && m_Hits[h].distance < nearest)
+                var body = m_Hits[h].collider.attachedRigidbody;
+                if ((body == null || Arena.IsGateBody(body)) && m_Hits[h].distance < nearest)
                 {
                     nearest = m_Hits[h].distance;
                 }
@@ -205,10 +209,10 @@ namespace DogTag
         {
             var origin = RayOrigin;
             var target = Opponent.Body.Position;
-            target.y = origin.y;
+            target.y = Arena.GroundHeight(target) + k_RayHeight;
             var offset = target - origin;
             var distance = offset.magnitude;
-            return distance < 1e-3f || NearestStatic(origin, offset / distance, distance) >= distance;
+            return distance < 1e-3f || NearestScenery(origin, offset / distance, distance) >= distance;
         }
 
         public override void OnActionReceived(ActionBuffers actions)
@@ -229,7 +233,7 @@ namespace DogTag
                 {
                     speed *= Arena.Rules.itSpeedMultiplier;
                 }
-                Body.Steer(move, turn, speed, dt);
+                Body.Steer(move, turn, speed * Arena.GroundSpeedMultiplier(Body.Position), dt);
             }
             else
             {
@@ -331,17 +335,39 @@ namespace DogTag
                 desired = Vector3.Cross(Vector3.up, away);
             }
 
-            // Go around whatever is straight ahead.
-            if (m_Rays[0] < 1.2f)
+            var heading = Body.HeadingForward;
+            var angle = Vector3.SignedAngle(heading, desired, Vector3.up);
+            var rayStep = 360f / RayCount;
+            var desiredRay = (Mathf.RoundToInt(angle / rayStep) + RayCount) % RayCount;
+            if (Time.fixedTime < m_AvoidUntil)
             {
-                var leftClear = m_Rays[RayCount - 2] + m_Rays[RayCount - 4];
-                var rightClear = m_Rays[2] + m_Rays[4];
-                desired = RayDirection(rightClear >= leftClear ? 4 : RayCount - 4);
+                desired = m_AvoidHeading;
+            }
+            else if (m_Rays[desiredRay] < 1.4f)
+            {
+                // Pick a clear world-space heading and hold it briefly so a flat wall
+                // cannot flip the preferred side on every decision.
+                var bestScore = float.NegativeInfinity;
+                var goalDirection = desired.normalized;
+                for (var i = 0; i < RayCount; i++)
+                {
+                    var direction = RayDirection(i);
+                    var score = Mathf.Min(m_Rays[i], 3f) +
+                        Vector3.Dot(direction, goalDirection) + 0.25f * Vector3.Dot(direction, heading);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        m_AvoidHeading = direction;
+                    }
+                }
+                m_AvoidUntil = Time.fixedTime + 0.45f;
+                desired = m_AvoidHeading;
             }
 
-            var angle = Vector3.SignedAngle(Body.HeadingForward, desired, Vector3.up);
-            turn = Mathf.Clamp(angle / 45f, -1f, 1f);
-            move = Mathf.Abs(angle) < 100f ? 1f : 0.3f;
+            angle = Vector3.SignedAngle(heading, desired, Vector3.up);
+            turn = Mathf.Clamp(angle / 60f, -1f, 1f);
+            move = Mathf.Clamp01(1f - Mathf.Abs(angle) / 90f);
+            sprint &= Mathf.Abs(angle) < 30f;
         }
 
         /// <summary>Joints mode heuristic: an open-loop trot (diagonal legs in phase) whose stride

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace DogTag
@@ -5,31 +7,25 @@ namespace DogTag
     /// <summary>Tracks whether a body part touches the arena floor.</summary>
     public class GroundContact : MonoBehaviour
     {
-        public Collider Floor;
-        public bool Touching;
+        public Collider[] Surfaces;
+        readonly HashSet<Collider> m_Contacts = new HashSet<Collider>();
+        public bool Touching => m_Contacts.Count > 0;
 
-        void OnCollisionEnter(Collision collision)
-        {
-            if (collision.collider == Floor)
-            {
-                Touching = true;
-            }
-        }
+        public void Clear() => m_Contacts.Clear();
+
+        void OnCollisionEnter(Collision collision) => OnCollisionStay(collision);
 
         void OnCollisionStay(Collision collision)
         {
-            if (collision.collider == Floor)
+            if (Surfaces != null && Array.IndexOf(Surfaces, collision.collider) >= 0)
             {
-                Touching = true;
+                m_Contacts.Add(collision.collider);
             }
         }
 
         void OnCollisionExit(Collision collision)
         {
-            if (collision.collider == Floor)
-            {
-                Touching = false;
-            }
+            m_Contacts.Remove(collision.collider);
         }
     }
 }

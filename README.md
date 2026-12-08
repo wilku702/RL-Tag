@@ -10,7 +10,10 @@ Unity simulates the game with ML-Agents; Python drives the dogs through a
 ## The game
 
 Two procedurally modelled dogs, Biscuit (golden, floppy ears) and Pepper (grey, pointy ears), in a
-fenced 20 × 20 m lawn with randomly placed crates and bushes. One dog is "it" (red ring and orb).
+fenced 20 × 20 m lawn with eight randomly placed crates and bushes, four mud patches that slow both
+dogs, and a fence that spans the middle of the lawn. Its central hinged gate swings in either
+direction when pushed. A gray bridge to its left provides a second crossing via ramps on both
+sides of the fence. One dog is "it" (red ring and orb).
 The chaser tags by getting within 1.1 m (centre to centre). By default a tag ends the episode; with
 `tag_ends_episode=0` roles swap instead and the new chaser is frozen for 2 s. Episodes last 30 s.
 
@@ -116,6 +119,10 @@ PPO from [Stable-Baselines3](https://stable-baselines3.readthedocs.io), in two s
   (`--snapshot-every`, `--window`, `--latest-ratio`). Two of the environments keep playing the
   scripted dog (`--scripted-envs`), which stops the pair drifting into habits that only work
   against each other and gives a fixed yardstick.
+- For self-play across every training environment, start with
+  `python -m dogtag.train --opponent selfplay --scripted-envs 0 --name selfplay_gate`.
+  In this configuration both dogs are driven by policies through Python, including while they
+  learn to navigate the divider and push the gate.
 - **What to watch:** `scripted/chaser_win_rate` and `scripted/runner_win_rate` (tags made as
   chaser, escapes as runner, over the last 200 episodes per pairing), and `scripted/chaser_seconds`
   / `scripted/runner_seconds` (time to tag, time survived). In self-play, `latest/...` and
@@ -141,7 +148,8 @@ EditorOnly and removed on Play). After changing settings, refresh it with **DogT
 Press Play. Without Python, Biscuit follows the
 keyboard (WASD, Left Shift to sprint) and Pepper the scripted policy. **C** cycles the camera,
 **N** moves to the next arena. Everything is configured on the **DogTag Environment** object:
-control mode, number of arenas, rules, dog colours and controllers.
+control mode, number of arenas, rules, dog colours and controllers. The interior gate starts closed
+each round and swings when a dog pushes it. The existing obstacle rays detect the gate as it moves.
 
 ## How it works
 

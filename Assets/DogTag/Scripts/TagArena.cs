@@ -23,6 +23,10 @@ namespace DogTag
         public const int MaxObstacles = 12;
         const float k_WallHeight = 1f;
         const float k_WallThickness = 0.4f;
+        const float k_DividerThickness = 0.18f;
+        const float k_BridgeHeight = 1.1f;
+        const float k_BridgeHalfDeck = 0.55f;
+        const float k_MudSpeedMultiplier = 0.55f;
 
         static readonly Color k_Grass = new Color(0.43f, 0.68f, 0.3f);
         static readonly Color k_GrassStripe = new Color(0.39f, 0.63f, 0.27f);
@@ -32,6 +36,10 @@ namespace DogTag
         static readonly Color k_CrateBand = new Color(0.5f, 0.33f, 0.18f);
         static readonly Color k_Bush = new Color(0.22f, 0.5f, 0.24f);
         static readonly Color k_BushLight = new Color(0.3f, 0.6f, 0.3f);
+        static readonly Color k_Mud = new Color(0.30f, 0.18f, 0.11f);
+        static readonly Color k_WetMud = new Color(0.43f, 0.29f, 0.19f);
+        static readonly Color k_BridgeGray = new Color(0.32f, 0.37f, 0.40f);
+        static readonly Color k_BridgeEdge = new Color(0.91f, 0.69f, 0.19f);
 
         public DogTagEnvironment Env { get; private set; }
         public int Index { get; private set; }
@@ -61,11 +69,24 @@ namespace DogTag
             public float radius;
         }
 
-        Collider m_FloorCollider;
+        readonly Collider[] m_GroundColliders = new Collider[4];
         Transform m_Floor;
         readonly List<Transform> m_Stripes = new List<Transform>();
         readonly Transform[] m_Walls = new Transform[4];
         readonly Transform[] m_Posts = new Transform[4];
+        readonly Transform[] m_DividerSpans = new Transform[2];
+        readonly Transform[] m_BridgeRamps = new Transform[2];
+        Transform m_BridgeDeck;
+        float m_BridgeX;
+        float m_BridgeHalfWidth;
+        float m_BridgeRun;
+        Rigidbody m_GateBody;
+        HingeJoint m_GateJoint;
+        Transform m_GateLeaf;
+        Transform m_GateHingePost;
+        Transform m_GateLatchPost;
+        float m_GateWidth;
+        readonly Transform[] m_MudPatches = new Transform[4];
         readonly Obstacle[] m_Obstacles = new Obstacle[MaxObstacles];
         readonly bool[] m_Fallen = new bool[2];
         System.Random m_Random;
@@ -78,7 +99,7 @@ namespace DogTag
             BuildScenery(env, index, seed);
             for (var i = 0; i < 2; i++)
             {
-                Dogs[i] = env.CreateDog(this, i, m_FloorCollider);
+                Dogs[i] = env.CreateDog(this, i, m_GroundColliders);
             }
             Dogs[0].Body.LookTarget = Dogs[1].Body.Torso.transform;
             Dogs[1].Body.LookTarget = Dogs[0].Body.Torso.transform;
@@ -133,13 +154,51 @@ namespace DogTag
             m_Floor = Shapes.Part(PrimitiveType.Cube, transform, "Floor", Vector3.zero, Vector3.zero, Vector3.one, k_Grass);
             var floorCollider = m_Floor.gameObject.AddComponent<BoxCollider>();
             floorCollider.sharedMaterial = floorMaterial;
-            m_FloorCollider = floorCollider;
+            m_GroundColliders[0] = floorCollider;
+
+            m_BridgeDeck = BuildBridgePart("Bridge Deck", floorMaterial);
+            m_GroundColliders[1] = m_BridgeDeck.GetComponent<BoxCollider>();
+            for (var i = 0; i < m_BridgeRamps.Length; i++)
+            {
+                m_BridgeRamps[i] = BuildBridgePart(i == 0 ? "Bridge South Ramp" : "Bridge North Ramp", floorMaterial);
+                m_GroundColliders[i + 2] = m_BridgeRamps[i].GetComponent<BoxCollider>();
+            }
 
             for (var i = 0; i < 4; i++)
             {
                 m_Walls[i] = Shapes.Part(PrimitiveType.Cube, transform, "Fence" + i, Vector3.zero, Vector3.zero, Vector3.one, k_Fence);
                 m_Walls[i].gameObject.AddComponent<BoxCollider>().sharedMaterial = fenceMaterial;
                 m_Posts[i] = Shapes.Part(PrimitiveType.Cylinder, transform, "Post" + i, Vector3.zero, Vector3.zero, new Vector3(0.6f, 0.65f, 0.6f), k_Post);
+            }
+
+            var gateHinge = Shapes.Pivot(transform, "Interior Gate Hinge", Vector3.zero);
+            m_GateLeaf = Shapes.Part(PrimitiveType.Cube, gateHinge, "Gate Leaf", Vector3.zero,
+                Vector3.zero, Vector3.one, k_Crate);
+            m_GateLeaf.gameObject.AddComponent<BoxCollider>().sharedMaterial = fenceMaterial;
+            m_GateBody = gateHinge.gameObject.AddComponent<Rigidbody>();
+            m_GateBody.mass = 2f;
+            m_GateBody.useGravity = false;
+            m_GateBody.angularDamping = 2f;
+            m_GateBody.interpolation = RigidbodyInterpolation.Interpolate;
+            m_GateBody.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            m_GateJoint = gateHinge.gameObject.AddComponent<HingeJoint>();
+            m_GateJoint.axis = Vector3.up;
+            m_GateJoint.autoConfigureConnectedAnchor = false;
+            m_GateJoint.limits = new JointLimits { min = -100f, max = 100f };
+            m_GateJoint.useLimits = true;
+
+            m_GateHingePost = Shapes.Part(PrimitiveType.Cube, transform, "Gate Hinge Post", Vector3.zero,
+                Vector3.zero, new Vector3(0.25f, 1.1f, 0.25f), k_Post);
+            m_GateHingePost.gameObject.AddComponent<BoxCollider>().sharedMaterial = fenceMaterial;
+            m_GateLatchPost = Shapes.Part(PrimitiveType.Cube, transform, "Gate Latch Post", Vector3.zero,
+                Vector3.zero, new Vector3(0.25f, 1.1f, 0.25f), k_Post);
+            m_GateLatchPost.gameObject.AddComponent<BoxCollider>().sharedMaterial = fenceMaterial;
+            for (var i = 0; i < m_DividerSpans.Length; i++)
+            {
+                var span = Shapes.Part(PrimitiveType.Cube, transform, "Interior Fence " + (i + 1),
+                    Vector3.zero, Vector3.zero, Vector3.one, k_Crate);
+                span.gameObject.AddComponent<BoxCollider>().sharedMaterial = fenceMaterial;
+                m_DividerSpans[i] = span;
             }
 
             for (var i = 0; i < MaxObstacles; i++)
@@ -165,7 +224,70 @@ namespace DogTag
                 m_Obstacles[i] = o;
             }
 
+            for (var i = 0; i < m_MudPatches.Length; i++)
+            {
+                var patch = Shapes.Pivot(transform, "Mud Patch " + (i + 1), Vector3.zero);
+                Shapes.Part(PrimitiveType.Sphere, patch, "Mud", Vector3.zero, Vector3.zero,
+                    new Vector3(1f, 0.04f, 1f), k_Mud, false);
+                Shapes.Part(PrimitiveType.Sphere, patch, "Wet Surface", new Vector3(0.07f, 0.01f, -0.06f),
+                    Vector3.zero, new Vector3(0.65f, 0.04f, 0.72f), k_WetMud, false);
+                m_MudPatches[i] = patch;
+            }
+
             BuildGround(Rules.arenaSize);
+        }
+
+        Transform BuildBridgePart(string partName, PhysicsMaterial material)
+        {
+            var part = Shapes.Part(PrimitiveType.Cube, transform, partName, Vector3.zero, Vector3.zero,
+                Vector3.one, k_BridgeGray);
+            part.gameObject.AddComponent<BoxCollider>().sharedMaterial = material;
+            for (var side = -1; side <= 1; side += 2)
+            {
+                Shapes.Part(PrimitiveType.Cube, part, "Yellow Edge", new Vector3(side * 0.46f, 0.502f, 0f),
+                    Vector3.zero, new Vector3(0.035f, 0.004f, 1f), k_BridgeEdge, false);
+            }
+            return part;
+        }
+
+        void LayoutBridge(float size)
+        {
+            m_BridgeX = -size * 0.375f;
+            m_BridgeHalfWidth = Mathf.Min(size * 0.055f, 1.1f);
+            m_BridgeRun = Mathf.Min(size * 0.30f, 2.6f);
+            var width = 2f * m_BridgeHalfWidth;
+            m_BridgeDeck.localPosition = new Vector3(m_BridgeX, k_BridgeHeight * 0.5f, 0f);
+            m_BridgeDeck.localScale = new Vector3(width, k_BridgeHeight, 2f * k_BridgeHalfDeck);
+            var slope = Mathf.Atan2(k_BridgeHeight, m_BridgeRun);
+            var length = new Vector2(m_BridgeRun, k_BridgeHeight).magnitude;
+            const float rampThickness = 0.24f;
+            for (var i = 0; i < m_BridgeRamps.Length; i++)
+            {
+                var side = i == 0 ? -1f : 1f;
+                var ramp = m_BridgeRamps[i];
+                ramp.localRotation = Quaternion.Euler(side * slope * Mathf.Rad2Deg, 0f, 0f);
+                var surfaceCenter = new Vector3(m_BridgeX, k_BridgeHeight * 0.5f,
+                    side * (k_BridgeHalfDeck + m_BridgeRun * 0.5f));
+                ramp.localPosition = surfaceCenter - ramp.localRotation * Vector3.up * (rampThickness * 0.5f);
+                ramp.localScale = new Vector3(width, rampThickness, length);
+            }
+        }
+
+        bool OverlapsBridge(Vector3 local, float clearance)
+        {
+            return Mathf.Abs(local.x - m_BridgeX) <= m_BridgeHalfWidth + clearance &&
+                Mathf.Abs(local.z) <= k_BridgeHalfDeck + m_BridgeRun + clearance;
+        }
+
+        public float GroundHeight(Vector3 position)
+        {
+            var local = transform.InverseTransformPoint(position);
+            if (!OverlapsBridge(local, 0f))
+            {
+                return FloorY;
+            }
+            var descent = (Mathf.Abs(local.z) - k_BridgeHalfDeck) / m_BridgeRun;
+            return FloorY + k_BridgeHeight * (1f - Mathf.Clamp01(descent));
         }
 
         /// <summary>Resizes the floor and fences to a square of side <paramref name="size"/>.</summary>
@@ -173,6 +295,29 @@ namespace DogTag
         {
             m_BuiltSize = size;
             var half = size * 0.5f;
+            m_GateWidth = Mathf.Min(size * 0.21f, 4.2f);
+            LayoutBridge(size);
+            m_GateHingePost.localPosition = new Vector3(-m_GateWidth * 0.5f, 0.55f, 0f);
+            m_GateJoint.connectedAnchor = transform.TransformPoint(Vector3.left * (m_GateWidth * 0.5f));
+            m_GateLeaf.localPosition = new Vector3(m_GateWidth * 0.5f, 0.48f, 0f);
+            m_GateLeaf.localScale = new Vector3(m_GateWidth - 0.48f, 0.8f, k_DividerThickness);
+            m_GateLatchPost.localPosition = new Vector3(m_GateWidth * 0.5f, 0.55f, 0f);
+            var spanLength = half - m_GateWidth * 0.5f;
+            for (var i = 0; i < m_DividerSpans.Length; i++)
+            {
+                var side = i == 0 ? -1f : 1f;
+                m_DividerSpans[i].localPosition = new Vector3(side * (half - spanLength * 0.5f), 0.48f, 0f);
+                m_DividerSpans[i].localScale = new Vector3(spanLength, 0.8f, k_DividerThickness);
+            }
+            ResetGate();
+            var mudDiameter = Mathf.Min(size * 0.20f, 4f);
+            for (var i = 0; i < m_MudPatches.Length; i++)
+            {
+                var xSide = i % 2 == 0 ? -1f : 1f;
+                var zSide = i == 0 || i == 3 ? -1f : 1f;
+                m_MudPatches[i].localPosition = new Vector3(xSide * size * 0.24f, 0.015f, zSide * size * 0.19f);
+                m_MudPatches[i].localScale = new Vector3(mudDiameter, 1f, mudDiameter);
+            }
             m_Floor.localScale = new Vector3(size + 2f * k_WallThickness, 1f, size + 2f * k_WallThickness);
             m_Floor.localPosition = new Vector3(0f, -0.5f, 0f);
 
@@ -204,7 +349,55 @@ namespace DogTag
             }
         }
 
+        bool NearDivider(Vector3 local, float clearance)
+        {
+            if (Mathf.Abs(local.z) <= k_DividerThickness * 0.5f + clearance)
+            {
+                return true;
+            }
+            // Reserve the swept area, including the extra 10 degrees past perpendicular.
+            var offset = new Vector2(local.x + m_GateWidth * 0.5f, local.z);
+            var radius = m_GateWidth + clearance;
+            return offset.x >= -m_GateWidth * 0.18f - clearance && offset.sqrMagnitude <= radius * radius;
+        }
+
+        void ResetGate()
+        {
+            if (!Application.isPlaying)
+            {
+                m_GateBody.transform.SetPositionAndRotation(m_GateJoint.connectedAnchor, transform.rotation);
+                return;
+            }
+            m_GateBody.position = m_GateJoint.connectedAnchor;
+            m_GateBody.rotation = transform.rotation;
+            m_GateBody.linearVelocity = Vector3.zero;
+            m_GateBody.angularVelocity = Vector3.zero;
+        }
+
+        public bool IsGateBody(Rigidbody body) => body == m_GateBody;
+
         float Range(float min, float max) => min + (float)m_Random.NextDouble() * (max - min);
+
+        bool OverlapsMud(Vector3 local, float clearance)
+        {
+            foreach (var patch in m_MudPatches)
+            {
+                var offset = local - patch.localPosition;
+                offset.y = 0f;
+                var radius = patch.localScale.x * 0.5f + clearance;
+                if (offset.sqrMagnitude <= radius * radius)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public float GroundSpeedMultiplier(Vector3 position)
+        {
+            return GroundHeight(position) <= FloorY &&
+                OverlapsMud(transform.InverseTransformPoint(position), 0f) ? k_MudSpeedMultiplier : 1f;
+        }
 
         /// <summary>Starts a new episode. <paramref name="forced"/> is true for resets requested
         /// by Python (or the first one), which may reseed the arena.</summary>
@@ -223,6 +416,10 @@ namespace DogTag
             if (Mathf.Abs(Rules.arenaSize - m_BuiltSize) > 1e-3f)
             {
                 BuildGround(Rules.arenaSize);
+            }
+            else
+            {
+                ResetGate();
             }
 
             var half = Rules.arenaSize * 0.5f;
@@ -282,7 +479,9 @@ namespace DogTag
                 for (var attempt = 0; attempt < 30; attempt++)
                 {
                     var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
-                    if (placed.TrueForAll(q => (q.position - p).magnitude > q.radius + o.radius + 1.3f))
+                    if (!OverlapsMud(p, o.radius + 0.3f) &&
+                        !NearDivider(p, o.radius + 0.2f) && !OverlapsBridge(p, o.radius + 0.35f) &&
+                        placed.TrueForAll(q => (q.position - p).magnitude > q.radius + o.radius + 1.3f))
                     {
                         placed.Add((p, o.radius));
                         o.crate.gameObject.SetActive(isCrate);
@@ -306,7 +505,8 @@ namespace DogTag
             for (var attempt = 0; attempt < 60; attempt++)
             {
                 var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
-                if (!obstacles.TrueForAll(q => (q.position - p).magnitude > q.radius + 0.9f))
+                if (OverlapsMud(p, 0.6f) || NearDivider(p, 0.6f) || OverlapsBridge(p, 0.6f) ||
+                    !obstacles.TrueForAll(q => (q.position - p).magnitude > q.radius + 0.9f))
                 {
                     continue;
                 }
@@ -331,6 +531,23 @@ namespace DogTag
             return d.magnitude;
         }
 
+        bool DividerBlocksTag(Vector3 from, Vector3 to, float distance)
+        {
+            if (distance < 1e-3f)
+            {
+                return false;
+            }
+            var ray = new Ray(from, to - from);
+            foreach (var span in m_DividerSpans)
+            {
+                if (span.GetComponent<BoxCollider>().Raycast(ray, out _, distance))
+                {
+                    return true;
+                }
+            }
+            return m_GateLeaf.GetComponent<BoxCollider>().Raycast(ray, out _, distance);
+        }
+
         void FixedUpdate()
         {
             if (!m_Active)
@@ -341,8 +558,13 @@ namespace DogTag
             EpisodeStep++;
             foreach (var dog in Dogs)
             {
+                dog.Body.FollowGround(GroundHeight(dog.Body.Position));
                 dog.FrozenTime = Mathf.Max(0f, dog.FrozenTime - dt);
                 dog.Body.SetRole(dog.IsIt, dog.FrozenTime > 0f);
+                if (dog.Body.Mode == ControlMode.Joints && GroundSpeedMultiplier(dog.Body.Position) < 1f)
+                {
+                    dog.Body.ApplyMudDrag(dt);
+                }
             }
             var it = Dogs[ItIndex];
             var runner = Dogs[1 - ItIndex];
@@ -386,7 +608,9 @@ namespace DogTag
                 m_Fallen[i] = fallen;
             }
 
-            if (distance < Rules.tagRange && it.FrozenTime <= 0f)
+            var tagDistance = Vector3.Distance(it.Body.Position, runner.Body.Position);
+            if (tagDistance < Rules.tagRange && it.FrozenTime <= 0f &&
+                !DividerBlocksTag(it.Body.Position, runner.Body.Position, tagDistance))
             {
                 it.AddReward(Rules.tagReward);
                 runner.AddReward(-Rules.tagReward);

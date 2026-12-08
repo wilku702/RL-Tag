@@ -157,7 +157,7 @@ namespace DogTag
         }
 
         /// <summary>Creates an inactive dog; the arena activates it once both dogs exist.</summary>
-        public DogAgent CreateDog(TagArena arena, int index, Collider floor)
+        public DogAgent CreateDog(TagArena arena, int index, Collider[] ground)
         {
             var setup = dogs[index];
             var go = new GameObject(setup.name);
@@ -165,7 +165,7 @@ namespace DogTag
             go.transform.SetParent(arena.transform, false);
 
             var body = go.AddComponent<DogBody>();
-            body.Build(controlMode, setup, floor, arena.FloorY);
+            body.Build(controlMode, setup, ground, arena.FloorY);
 
             // The behavior has to be fully described before the agent is enabled.
             var behavior = go.AddComponent<BehaviorParameters>();

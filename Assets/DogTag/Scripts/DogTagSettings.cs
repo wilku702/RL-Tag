@@ -59,7 +59,7 @@ namespace DogTag
         public float arenaSize = 20f;
 
         [Tooltip("[num_obstacles] Crates and bushes scattered in the arena each episode (0 to 12).")]
-        public int obstacleCount = 4;
+        public int obstacleCount = 8;
 
         [Tooltip("[episode_seconds] Episode length in simulated seconds.")]
         public float episodeSeconds = 30f;

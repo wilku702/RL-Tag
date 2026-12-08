@@ -135,7 +135,7 @@ namespace DogTag
             }
         }
 
-        public void Build(ControlMode mode, DogSetup look, Collider floor, float floorHeight)
+        public void Build(ControlMode mode, DogSetup look, Collider[] ground, float floorHeight)
         {
             Mode = mode;
             m_PointyEars = look.pointyEars;
@@ -146,7 +146,7 @@ namespace DogTag
             Torso = torsoGo.AddComponent<Rigidbody>();
             Torso.interpolation = RigidbodyInterpolation.Interpolate;
             TorsoContact = torsoGo.AddComponent<GroundContact>();
-            TorsoContact.Floor = floor;
+            TorsoContact.Surfaces = ground;
 
             BuildBodyVisuals(torsoGo.transform, look);
             Legs = new[]
@@ -191,7 +191,7 @@ namespace DogTag
                 body.size = new Vector3(0.34f, 0.3f, 0.8f);
                 Torso.mass = 4.5f;
                 ConfigureJointBody(Torso);
-                BuildJointRig(floor);
+                BuildJointRig(ground);
             }
 
             // Rest pose relative to the torso, for exact resets.
@@ -293,7 +293,7 @@ namespace DogTag
             return leg;
         }
 
-        void BuildJointRig(Collider floor)
+        void BuildJointRig(Collider[] ground)
         {
             var paw = new PhysicsMaterial("DogPaw")
             {
@@ -313,7 +313,7 @@ namespace DogTag
                 thigh.height = UpperLegLength + 0.11f;
                 thigh.center = new Vector3(0f, -UpperLegLength * 0.5f, 0f);
                 leg.upperContact = leg.upper.gameObject.AddComponent<GroundContact>();
-                leg.upperContact.Floor = floor;
+                leg.upperContact.Surfaces = ground;
                 leg.hip = MakeJoint(leg.upper.gameObject, Torso, leg.hipLow, leg.hipHigh, leg.hipRoll);
 
                 leg.lowerBody = leg.lower.gameObject.AddComponent<Rigidbody>();
@@ -328,7 +328,7 @@ namespace DogTag
                 pawCollider.center = new Vector3(0f, -LowerLegLength, 0f);
                 pawCollider.sharedMaterial = paw;
                 leg.lowerContact = leg.lower.gameObject.AddComponent<GroundContact>();
-                leg.lowerContact.Floor = floor;
+                leg.lowerContact.Surfaces = ground;
                 leg.knee = MakeJoint(leg.lower.gameObject, leg.upperBody, leg.kneeLow, leg.kneeHigh, 0f);
 
                 bodies.Add(leg.upperBody);
@@ -385,6 +385,7 @@ namespace DogTag
         /// <paramref name="yaw"/> degrees, at rest.</summary>
         public void Place(Vector3 floorPoint, float yaw)
         {
+            m_Floor = floorPoint.y;
             var rotation = Quaternion.Euler(0f, yaw, 0f);
             var position = floorPoint + Vector3.up * (StandHeight + (Mode == ControlMode.Joints ? 0.02f : 0f));
             for (var i = 0; i < m_Bodies.Length; i++)
@@ -410,14 +411,30 @@ namespace DogTag
                     leg.hip.slerpDrive = Drive(1f);
                     leg.knee.slerpDrive = Drive(1f);
                     leg.upperStrength = leg.lowerStrength = 1f;
-                    leg.upperContact.Touching = false;
-                    leg.lowerContact.Touching = false;
+                    leg.upperContact.Clear();
+                    leg.lowerContact.Clear();
                 }
                 Physics.SyncTransforms();
             }
-            TorsoContact.Touching = false;
+            TorsoContact.Clear();
             m_GaitPhase = 0f;
             m_SmoothedSpeed = 0f;
+        }
+
+        public void FollowGround(float surfaceHeight)
+        {
+            if (Mode == ControlMode.Steering && m_Floor != surfaceHeight)
+            {
+                // A ramp rises gradually underfoot. Its elevated sides are not steps.
+                if (surfaceHeight - m_Floor > 0.16f)
+                {
+                    return;
+                }
+                var position = Torso.position;
+                position.y = surfaceHeight + StandHeight;
+                Torso.position = position;
+            }
+            m_Floor = surfaceHeight;
         }
 
         /// <summary>Steering mode, once per physics step. <paramref name="move"/> and
@@ -462,6 +479,18 @@ namespace DogTag
                 var tipping = Torso.angularVelocity;
                 tipping.y = 0f;
                 Torso.AddTorque(tilt * uprightAssist - tipping * (2f * Mathf.Sqrt(uprightAssist)), ForceMode.Acceleration);
+            }
+        }
+
+        public void ApplyMudDrag(float deltaTime)
+        {
+            // Slow the whole articulated rig horizontally without damping vertical motion.
+            var damping = 1f - Mathf.Exp(-4f * deltaTime);
+            foreach (var body in m_Bodies)
+            {
+                var velocity = body.linearVelocity;
+                velocity.y = 0f;
+                body.AddForce(-velocity * damping, ForceMode.VelocityChange);
             }
         }
 
