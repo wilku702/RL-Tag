@@ -37,6 +37,10 @@ namespace DogTag
         public int Index { get; private set; }
         public DogAgent[] Dogs { get; } = new DogAgent[2];
         public TagRules Rules { get; private set; }
+        public TestEnvironment CurrentTestEnvironment { get; private set; }
+        public int LayoutSeed { get; private set; }
+        public DogTagTerrain Terrain { get; private set; }
+        public DogTagNavigation Navigation { get; private set; }
 
         public Vector3 Center => transform.position;
         public float FloorY => transform.position.y;
@@ -62,6 +66,7 @@ namespace DogTag
         }
 
         Collider m_FloorCollider;
+        public Collider GroundCollider => m_FloorCollider;
         Transform m_Floor;
         readonly List<Transform> m_Stripes = new List<Transform>();
         readonly Transform[] m_Walls = new Transform[4];
@@ -96,7 +101,12 @@ namespace DogTag
             var placed = PlaceObstacles();
             var half = Rules.arenaSize * 0.5f;
             var spawn0 = SpawnPoint(placed, half, null, 0f);
-            var spawn1 = SpawnPoint(placed, half, spawn0, Mathf.Min(0.25f * Rules.arenaSize, 5f));
+            var named = CurrentTestEnvironment != TestEnvironment.Custom;
+            var spawn1 = SpawnPoint(placed, half, spawn0, named ? Mathf.Min(0.4f * Rules.arenaSize, 8f) :
+                Mathf.Min(0.25f * Rules.arenaSize, 5f));
+            var yaw0 = named ? Range(0f, 360f) : 0f;
+            var yaw1 = named ? Range(0f, 360f) : 0f;
+            ItIndex = named ? env.ResolveTestChaser(null) : 0;
             var spawns = new[] { spawn0, spawn1 };
             for (var i = 0; i < 2; i++)
             {
@@ -104,9 +114,11 @@ namespace DogTag
                 dog.transform.SetParent(transform, false);
                 var body = dog.AddComponent<DogBody>();
                 body.Build(ControlMode.Steering, env.dogs[i], null, FloorY);
+                body.ConfigureTerrainMovement(Rules.platformEnabled);
                 var toOther = spawns[1 - i] - spawns[i];
-                body.Place(transform.TransformPoint(spawns[i]), Mathf.Atan2(toOther.x, toOther.z) * Mathf.Rad2Deg);
-                body.SetRole(i == 0, false);
+                body.Place(transform.TransformPoint(spawns[i]), named ? (i == 0 ? yaw0 : yaw1) :
+                    Mathf.Atan2(toOther.x, toOther.z) * Mathf.Rad2Deg);
+                body.SetRole(i == ItIndex, false);
             }
         }
 
@@ -114,8 +126,14 @@ namespace DogTag
         {
             Env = env;
             Index = index;
-            Rules = env.rules.WithOverrides(null);
-            m_Random = new System.Random(seed >= 0 ? seed * 7919 + index : System.Environment.TickCount + index * 7919);
+            Rules = env.ResolveRules(null);
+            CurrentTestEnvironment = env.ResolveTestEnvironment(null);
+            LayoutSeed = CurrentTestEnvironment == TestEnvironment.Custom ? seed : env.ResolveTestSeed(null);
+            m_Random = new System.Random(LayoutSeed >= 0 ? unchecked(LayoutSeed * 7919 + index) :
+                unchecked(System.Environment.TickCount + index * 7919));
+            Terrain = Shapes.Pivot(transform, "Terrain Features", Vector3.zero).gameObject.AddComponent<DogTagTerrain>();
+            Navigation = gameObject.AddComponent<DogTagNavigation>();
+            ConfigureTerrain();
 
             var floorMaterial = new PhysicsMaterial("Grass")
             {
@@ -206,24 +224,52 @@ namespace DogTag
 
         float Range(float min, float max) => min + (float)m_Random.NextDouble() * (max - min);
 
+        void ConfigureTerrain()
+        {
+            var steering = Env.Mode == ControlMode.Steering;
+            Terrain.Configure(Rules.arenaSize, steering && Rules.mudEnabled, steering && Rules.platformEnabled);
+        }
+
+        public float MovementMultiplier(Vector3 position) =>
+            Terrain.IsMud(position) ? Mathf.Clamp(Rules.mudSpeedMultiplier, 0.2f, 1f) : 1f;
+
         /// <summary>Starts a new episode. <paramref name="forced"/> is true for resets requested
         /// by Python (or the first one), which may reseed the arena.</summary>
         public void ResetEpisode(bool forced)
         {
             var parameters = Academy.IsInitialized ? Academy.Instance.EnvironmentParameters : null;
-            Rules = Env.rules.WithOverrides(parameters);
-            if (forced && parameters != null)
+            var previousEnvironment = CurrentTestEnvironment;
+            var previousSeed = LayoutSeed;
+            CurrentTestEnvironment = Env.ResolveTestEnvironment(parameters);
+            Rules = Env.ResolveRules(parameters);
+            if (CurrentTestEnvironment != TestEnvironment.Custom)
+            {
+                LayoutSeed = Env.ResolveTestSeed(parameters);
+                m_Random = new System.Random(unchecked(LayoutSeed * 7919 + Index));
+            }
+            else if (previousEnvironment != TestEnvironment.Custom)
+            {
+                LayoutSeed = Env.seed;
+                m_Random = new System.Random(LayoutSeed >= 0 ? unchecked(LayoutSeed * 7919 + Index) :
+                    unchecked(System.Environment.TickCount + Index * 7919));
+            }
+            if (CurrentTestEnvironment == TestEnvironment.Custom && forced && parameters != null)
             {
                 var seed = Mathf.RoundToInt(parameters.GetWithDefault("seed", -1f));
                 if (seed >= 0)
                 {
                     m_Random = new System.Random(seed * 7919 + Index);
+                    LayoutSeed = seed;
                 }
             }
+            if (previousEnvironment != CurrentTestEnvironment ||
+                (CurrentTestEnvironment != TestEnvironment.Custom && previousSeed != LayoutSeed))
+                Score[0] = Score[1] = 0;
             if (Mathf.Abs(Rules.arenaSize - m_BuiltSize) > 1e-3f)
             {
                 BuildGround(Rules.arenaSize);
             }
+            ConfigureTerrain();
 
             var half = Rules.arenaSize * 0.5f;
             var placed = PlaceObstacles();
@@ -233,18 +279,27 @@ namespace DogTag
             Dogs[0].Body.Place(transform.TransformPoint(spawn0), Range(0f, 360f));
             Dogs[1].Body.Place(transform.TransformPoint(spawn1), Range(0f, 360f));
 
-            ItIndex = Rules.randomizeIt ? m_Random.Next(2) : EpisodeCount % 2;
+            ItIndex = CurrentTestEnvironment != TestEnvironment.Custom ? Env.ResolveTestChaser(parameters) :
+                Rules.randomizeIt ? m_Random.Next(2) : EpisodeCount % 2;
             for (var i = 0; i < 2; i++)
             {
+                Dogs[i].Body.ConfigureTerrainMovement(Rules.platformEnabled);
                 Dogs[i].ResetState(i == ItIndex);
                 Dogs[i].Body.uprightAssist = Rules.uprightAssist;
                 m_Fallen[i] = false;
             }
+            Navigation.Rebuild(this);
             EpisodeStep = 0;
             MaxSteps = Mathf.Max(1, Mathf.RoundToInt(Rules.episodeSeconds / Time.fixedDeltaTime));
             m_PreviousDistance = Distance();
             EpisodeCount++;
             m_Active = true;
+        }
+
+        public void RestartTestEpisode()
+        {
+            // End the old episode for connected trainers before replacing its starting state.
+            Finish(true);
         }
 
         /// <summary>Scatters <see cref="TagRules.obstacleCount"/> crates and bushes, keeping gaps a dog
@@ -282,7 +337,8 @@ namespace DogTag
                 for (var attempt = 0; attempt < 30; attempt++)
                 {
                     var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
-                    if (placed.TrueForAll(q => (q.position - p).magnitude > q.radius + o.radius + 1.3f))
+                    if (!Terrain.BlocksPlacement(p, o.radius + 0.8f) &&
+                        placed.TrueForAll(q => (q.position - p).magnitude > q.radius + o.radius + 1.3f))
                     {
                         placed.Add((p, o.radius));
                         o.crate.gameObject.SetActive(isCrate);
@@ -306,6 +362,10 @@ namespace DogTag
             for (var attempt = 0; attempt < 60; attempt++)
             {
                 var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
+                if (Terrain.BlocksPlacement(p, 0.9f))
+                {
+                    continue;
+                }
                 if (!obstacles.TrueForAll(q => (q.position - p).magnitude > q.radius + 0.9f))
                 {
                     continue;
@@ -321,6 +381,27 @@ namespace DogTag
                     best = p;
                 }
             }
+            if (float.IsNegativeInfinity(bestScore))
+            {
+                // A deterministic search avoids resetting a dog inside the central platform.
+                for (var x = -half + margin; x <= half - margin; x += 0.5f)
+                {
+                    for (var z = -half + margin; z <= half - margin; z += 0.5f)
+                    {
+                        var p = new Vector3(x, 0f, z);
+                        if (Terrain.BlocksPlacement(p, 0.9f) ||
+                            !obstacles.TrueForAll(q => (q.position - p).magnitude > q.radius + 0.9f)) continue;
+                        var score = other.HasValue ? (other.Value - p).magnitude : 0f;
+                        if (score > bestScore)
+                        {
+                            best = p;
+                            bestScore = score;
+                        }
+                    }
+                }
+                if (float.IsNegativeInfinity(bestScore))
+                    throw new System.InvalidOperationException("No safe dog spawn; reduce obstacle count or enlarge the arena.");
+            }
             return best;
         }
 
@@ -329,6 +410,12 @@ namespace DogTag
             var d = Dogs[0].Body.Position - Dogs[1].Body.Position;
             d.y = 0f;
             return d.magnitude;
+        }
+
+        public bool CanTag(DogAgent chaser, DogAgent runner)
+        {
+            return Vector3.Distance(chaser.Body.Position, runner.Body.Position) < Rules.tagRange &&
+                chaser.HasLineOfSight();
         }
 
         void FixedUpdate()
@@ -386,7 +473,7 @@ namespace DogTag
                 m_Fallen[i] = fallen;
             }
 
-            if (distance < Rules.tagRange && it.FrozenTime <= 0f)
+            if (it.FrozenTime <= 0f && CanTag(it, runner))
             {
                 it.AddReward(Rules.tagReward);
                 runner.AddReward(-Rules.tagReward);

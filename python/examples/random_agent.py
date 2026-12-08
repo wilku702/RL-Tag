@@ -3,7 +3,7 @@ ML-Agents and Python talk to each other.
 
     .venv/bin/python examples/random_agent.py
     .venv/bin/python examples/random_agent.py --control joints --render
-    .venv/bin/python examples/random_agent.py --editor        # press Play in Unity first
+    .venv/bin/python examples/random_agent.py --editor        # then press Play in Unity
 """
 
 import argparse
@@ -30,22 +30,24 @@ def main() -> None:
         render_mode="human" if args.render else None,
         launch=not args.editor,
     )
-    print("observation space:", env.observation_space.shape, " action space:", env.action_space.shape)
-    started = time.time()
-    steps = 0
-    for episode in range(args.episodes):
-        obs, info = env.reset(seed=episode)
-        role = "chaser" if info["is_it"] else "runner"
-        total, events, done = 0.0, [], False
-        while not done:
-            obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
-            total += reward
-            events += info["events"]
-            steps += 1
-            done = terminated or truncated
-        print(f"episode {episode}: started as {role:6s} return {total:+.2f}  events {events}")
-    print(f"{steps} steps, {steps / (time.time() - started):.0f} steps/s")
-    env.close()
+    try:
+        print("observation space:", env.observation_space.shape, " action space:", env.action_space.shape)
+        started = time.time()
+        steps = 0
+        for episode in range(args.episodes):
+            obs, info = env.reset(seed=episode)
+            role = "chaser" if info["is_it"] else "runner"
+            total, events, done = 0.0, [], False
+            while not done:
+                obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
+                total += reward
+                events += info["events"]
+                steps += 1
+                done = terminated or truncated
+            print(f"episode {episode}: started as {role:6s} return {total:+.2f}  events {events}")
+        print(f"{steps} steps, {steps / (time.time() - started):.0f} steps/s")
+    finally:
+        env.close()
 
 
 if __name__ == "__main__":

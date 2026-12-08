@@ -6,8 +6,8 @@ namespace DogTag
     /// <summary>
     /// Builds a cartoon dog out of primitives and moves it in one of two ways:
     /// <list type="bullet">
-    /// <item><b>Steering</b>: the torso is a rigidbody that slides on the floor plane (no gravity,
-    /// no tipping) and the legs are animated with a trot cycle that follows its speed.</item>
+    /// <item><b>Steering</b>: an upright rigidbody, with gravity and ground support when platforms
+    /// are enabled. The legs are animated with a trot cycle that follows its speed.</item>
     /// <item><b>Joints</b>: torso, upper legs and lower legs are separate rigidbodies connected by
     /// ConfigurableJoints. Each hip has a pitch and a roll axis and each knee a pitch axis; the
     /// policy sets their target angles and strengths, Puppo/Huggy style.</item>
@@ -99,6 +99,9 @@ namespace DogTag
         float m_TailPhase;
         float m_SmoothedSpeed;
         float m_Floor;
+        SphereCollider m_TerrainFoot;
+        bool m_TerrainMovement;
+        readonly RaycastHit[] m_GroundHits = new RaycastHit[16];
 
         static readonly Color k_Dark = new Color(0.08f, 0.06f, 0.06f);
         static readonly Color k_Tongue = new Color(0.95f, 0.45f, 0.52f);
@@ -183,6 +186,7 @@ namespace DogTag
                 Torso.angularDamping = 0f;
                 Torso.constraints = RigidbodyConstraints.FreezePositionY |
                     RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+                AlignSteeringInertia();
                 m_Bodies = new[] { Torso };
             }
             else
@@ -420,14 +424,69 @@ namespace DogTag
             m_SmoothedSpeed = 0f;
         }
 
-        /// <summary>Steering mode, once per physics step. <paramref name="move"/> and
-        /// <paramref name="turn"/> are in [-1, 1].</summary>
+        /// <summary>Use ground support for ramps, or retain the original flat movement.</summary>
+        public void ConfigureTerrainMovement(bool enabled)
+        {
+            if (Mode != ControlMode.Steering)
+            {
+                return;
+            }
+            m_TerrainMovement = enabled;
+            Torso.useGravity = enabled;
+            Torso.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ |
+                (enabled ? RigidbodyConstraints.None : RigidbodyConstraints.FreezePositionY);
+            if (enabled && m_TerrainFoot == null)
+            {
+                m_TerrainFoot = Torso.gameObject.AddComponent<SphereCollider>();
+                m_TerrainFoot.radius = 0.16f;
+                m_TerrainFoot.center = new Vector3(0f, -StandHeight + m_TerrainFoot.radius, 0f);
+                m_TerrainFoot.sharedMaterial = Torso.GetComponent<CapsuleCollider>().sharedMaterial;
+            }
+            if (m_TerrainFoot != null)
+            {
+                m_TerrainFoot.enabled = enabled;
+            }
+            AlignSteeringInertia();
+        }
+
+        void AlignSteeringInertia()
+        {
+            // Rotation constraints use inertia space. Asymmetric head/foot colliders otherwise
+            // tilt its free yaw axis, so turning can pitch the whole body into the ground.
+            Torso.ResetInertiaTensor();
+            Torso.inertiaTensorRotation = Quaternion.identity;
+        }
+
+        /// <summary>Steering mode, once per physics step; move and turn are in [-1, 1].</summary>
         public void Steer(float move, float turn, float maxSpeed, float deltaTime)
         {
             var target = move >= 0f ? move * maxSpeed : move * maxSpeed * backwardFactor;
             var velocity = Torso.linearVelocity;
-            velocity.y = 0f;
-            var change = Vector3.ClampMagnitude(HeadingForward * target - velocity, acceleration * deltaTime);
+            var desired = HeadingForward * target;
+            if (m_TerrainMovement)
+            {
+                var count = Physics.RaycastNonAlloc(Position, Vector3.down, m_GroundHits, StandHeight + 0.12f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                var nearest = float.PositiveInfinity;
+                var normal = Vector3.up;
+                for (var i = 0; i < count; i++)
+                {
+                    var hit = m_GroundHits[i];
+                    if (hit.collider.attachedRigidbody == null && hit.normal.y > 0.7f && hit.distance < nearest)
+                    {
+                        nearest = hit.distance;
+                        normal = hit.normal;
+                    }
+                }
+                // Follow gentle slopes while grounded; keep gravity when walking off an edge.
+                desired.y = float.IsPositiveInfinity(nearest) ? velocity.y :
+                    -(normal.x * desired.x + normal.z * desired.z) / normal.y - 0.5f;
+            }
+            else
+            {
+                velocity.y = 0f;
+            }
+            var change = Vector3.ClampMagnitude(desired - velocity, acceleration * deltaTime);
             Torso.AddForce(change, ForceMode.VelocityChange);
             Torso.angularVelocity = new Vector3(0f, turn * turnSpeed * Mathf.Deg2Rad, 0f);
         }
@@ -498,7 +557,8 @@ namespace DogTag
         void PlaceRing()
         {
             var p = Torso.transform.position;
-            m_ItRing.position = new Vector3(p.x, m_Floor + 0.006f, p.z);
+            m_ItRing.position = new Vector3(p.x,
+                (m_TerrainMovement ? p.y - StandHeight : m_Floor) + 0.006f, p.z);
         }
 
         void Update()
