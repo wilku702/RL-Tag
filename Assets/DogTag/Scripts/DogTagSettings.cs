@@ -74,9 +74,12 @@ namespace DogTag
         public float arenaSize = 20f;
 
         [Tooltip("[num_obstacles] Crates and bushes scattered in the arena each episode (0 to 12).")]
-        public int obstacleCount = 4;
+        public int obstacleCount = 8;
 
         [Header("Terrain (steering mode)")]
+        [Tooltip("[andrew_layout] Custom only: side bridge, four mud patches and a pushable interior gate.")]
+        public bool andrewLayout;
+
         [Tooltip("[mud_enabled] Two fixed mud patches slow both dogs equally.")]
         public bool mudEnabled = true;
 
@@ -140,6 +143,7 @@ namespace DogTag
         {
             var r = (TagRules)MemberwiseClone();
             if (environment == TestEnvironment.Custom) return r;
+            r.andrewLayout = false;
             r.obstacleCount = environment == TestEnvironment.Empty ? 0 : Mathf.Clamp(obstacles, 0, TagArena.MaxObstacles);
             r.mudEnabled = environment == TestEnvironment.Mud || environment == TestEnvironment.Platform;
             r.platformEnabled = environment == TestEnvironment.Platform;
@@ -154,6 +158,7 @@ namespace DogTag
                 return r;
             }
             r.arenaSize = Mathf.Clamp(p.GetWithDefault("arena_size", arenaSize), 8f, 50f);
+            r.andrewLayout = p.GetWithDefault("andrew_layout", andrewLayout ? 1f : 0f) > 0.5f;
             r.obstacleCount = Mathf.Clamp(Mathf.RoundToInt(p.GetWithDefault("num_obstacles", obstacleCount)), 0, TagArena.MaxObstacles);
             r.mudEnabled = p.GetWithDefault("mud_enabled", mudEnabled ? 1f : 0f) > 0.5f;
             r.mudSpeedMultiplier = Mathf.Clamp(p.GetWithDefault("mud_speed_multiplier", mudSpeedMultiplier), 0.2f, 1f);

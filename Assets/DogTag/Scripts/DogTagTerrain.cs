@@ -7,24 +7,26 @@ namespace DogTag
     /// <summary>Fixed, symmetric terrain. Dimensions shrink with small arenas to keep routes open.</summary>
     public class DogTagTerrain : MonoBehaviour
     {
-        public float PlatformHeight => 1.2f * m_Scale;
-        public float PlatformWidth => 3.5f * m_Scale;
-        public float DeckLength => 3f * m_Scale;
-        public float RampLength => 3.5f * m_Scale;
+        public float PlatformHeight => (m_AndrewLayout ? 1.1f : 1.2f) * m_Scale;
+        public float PlatformWidth => (m_AndrewLayout ? 2.2f : 3.5f) * m_Scale;
+        public float DeckLength => (m_AndrewLayout ? 1.1f : 3f) * m_Scale;
+        public float RampLength => (m_AndrewLayout ? 2.6f : 3.5f) * m_Scale;
         public float PlatformHalfLength => DeckLength * 0.5f + RampLength;
+        public Vector3 PlatformCenter => m_Platform.position;
+        public Collider[] GroundSurfaces => m_Platform.GetComponentsInChildren<Collider>(true);
 
         float m_Scale;
-        float m_Size;
         bool m_MudEnabled;
         bool m_PlatformEnabled;
+        bool m_AndrewLayout;
         Transform m_Mud;
         Transform m_Platform;
         static Mesh s_RampMesh;
 
-        public void Configure(float size, bool mud, bool platform)
+        public void Configure(float size, bool mud, bool platform, bool andrewLayout = false)
         {
-            m_Size = size;
             m_Scale = Mathf.Min(1f, size / 20f);
+            m_AndrewLayout = andrewLayout;
             if (m_Mud == null)
             {
                 Build();
@@ -33,12 +35,37 @@ namespace DogTag
             m_PlatformEnabled = platform;
             m_Mud.gameObject.SetActive(mud);
             m_Platform.gameObject.SetActive(platform);
-            m_Platform.localScale = Vector3.one * m_Scale;
+            m_Platform.localPosition = new Vector3(andrewLayout ? -size * 0.375f : 0f, 0f, 0f);
+            m_Platform.localScale = new Vector3(PlatformWidth / 3.5f, PlatformHeight / 1.2f,
+                PlatformHalfLength / 5f);
+            // The short Andrew deck and ramps share the same solid wedge mesh, but need
+            // independent longitudinal scales to retain their original dimensions.
+            var deck = m_Platform.Find("Solid Deck");
+            var deckRatio = DeckLength / (3f * m_Platform.localScale.z);
+            deck.localScale = new Vector3(3.5f, 1.2f, 3f * deckRatio);
+            foreach (Transform child in m_Platform)
+            {
+                if (child.name.StartsWith("Ramp"))
+                {
+                    var rampRatio = RampLength / (3.5f * m_Platform.localScale.z);
+                    child.localScale = new Vector3(1f, 1f, rampRatio);
+                    var side = child.name == "Ramp0" ? 1f : -1f;
+                    child.localPosition = new Vector3(0f, 0f, side * (DeckLength * 0.5f /
+                        m_Platform.localScale.z - 1.5f * rampRatio));
+                }
+                else if (child.name == "Deck Edge")
+                    child.localScale = new Vector3(0.1f, 0.01f, 3f * deckRatio);
+            }
             for (var i = 0; i < m_Mud.childCount; i++)
             {
                 var patch = m_Mud.GetChild(i);
-                patch.localPosition = new Vector3((i == 0 ? -1f : 1f) * size * 0.29f, 0.006f, 0f);
-                patch.localScale = new Vector3(size * 0.18f, 0.01f, size * 0.24f);
+                patch.gameObject.SetActive(andrewLayout || i < 2);
+                patch.localPosition = andrewLayout
+                    ? new Vector3((i % 2 == 0 ? -1f : 1f) * size * 0.24f, 0.006f,
+                        (i == 0 || i == 3 ? -1f : 1f) * size * 0.19f)
+                    : new Vector3((i == 0 ? -1f : 1f) * size * 0.29f, 0.006f, 0f);
+                patch.localScale = andrewLayout ? new Vector3(size * 0.2f, 0.01f, size * 0.2f) :
+                    new Vector3(size * 0.18f, 0.01f, size * 0.24f);
             }
         }
 
@@ -46,7 +73,7 @@ namespace DogTag
         {
             m_Mud = Shapes.Pivot(transform, "Mud", Vector3.zero);
             var brown = new Color(0.28f, 0.18f, 0.12f);
-            for (var i = 0; i < 2; i++)
+            for (var i = 0; i < 4; i++)
             {
                 Shapes.Part(PrimitiveType.Cylinder, m_Mud, "MudPatch" + i, Vector3.zero,
                     Vector3.zero, Vector3.one, brown, false);
@@ -107,10 +134,11 @@ namespace DogTag
             {
                 return false;
             }
-            for (var side = -1; side <= 1; side += 2)
+            foreach (Transform patch in m_Mud)
             {
-                var x = (p.x - side * m_Size * 0.29f) / (m_Size * 0.09f);
-                var z = p.z / (m_Size * 0.12f);
+                if (!patch.gameObject.activeSelf) continue;
+                var x = (p.x - patch.localPosition.x) / (patch.localScale.x * 0.5f);
+                var z = (p.z - patch.localPosition.z) / (patch.localScale.z * 0.5f);
                 if (x * x + z * z <= 1f)
                 {
                     return true;
@@ -121,17 +149,18 @@ namespace DogTag
 
         public bool BlocksPlacement(Vector3 localPosition, float clearance)
         {
-            if (m_PlatformEnabled && Mathf.Abs(localPosition.x) < PlatformWidth * 0.5f + clearance &&
+            if (m_PlatformEnabled && Mathf.Abs(localPosition.x - m_Platform.localPosition.x) < PlatformWidth * 0.5f + clearance &&
                 Mathf.Abs(localPosition.z) < PlatformHalfLength + clearance)
             {
                 return true;
             }
             if (m_MudEnabled)
             {
-                for (var side = -1; side <= 1; side += 2)
+                foreach (Transform patch in m_Mud)
                 {
-                    var x = (localPosition.x - side * m_Size * 0.29f) / (m_Size * 0.09f + clearance);
-                    var z = localPosition.z / (m_Size * 0.12f + clearance);
+                    if (!patch.gameObject.activeSelf) continue;
+                    var x = (localPosition.x - patch.localPosition.x) / (patch.localScale.x * 0.5f + clearance);
+                    var z = (localPosition.z - patch.localPosition.z) / (patch.localScale.z * 0.5f + clearance);
                     if (x * x + z * z <= 1f)
                     {
                         return true;
@@ -150,17 +179,18 @@ namespace DogTag
             if (!m_MudEnabled || worldDirection.sqrMagnitude < 1e-6f || maxDistance == 0f) return maxDistance;
             var origin = transform.InverseTransformPoint(worldOrigin);
             var direction = transform.InverseTransformVector(worldDirection.normalized);
-            var radiusX = m_Size * 0.09f;
-            var radiusZ = m_Size * 0.12f;
-            var dx = direction.x / radiusX;
-            var dz = direction.z / radiusZ;
-            var a = dx * dx + dz * dz;
-            if (a < 1e-8f) return maxDistance;
             var nearest = maxDistance;
-            for (var side = -1; side <= 1; side += 2)
+            foreach (Transform patch in m_Mud)
             {
-                var x = (origin.x - side * m_Size * 0.29f) / radiusX;
-                var z = origin.z / radiusZ;
+                if (!patch.gameObject.activeSelf) continue;
+                var radiusX = patch.localScale.x * 0.5f;
+                var radiusZ = patch.localScale.z * 0.5f;
+                var dx = direction.x / radiusX;
+                var dz = direction.z / radiusZ;
+                var a = dx * dx + dz * dz;
+                if (a < 1e-8f) continue;
+                var x = (origin.x - patch.localPosition.x) / radiusX;
+                var z = (origin.z - patch.localPosition.z) / radiusZ;
                 var c = x * x + z * z - 1f;
                 if (c <= 0f) return 0f;
                 // Intersect the heading ray with the same ellipses used by IsMud.
@@ -179,6 +209,7 @@ namespace DogTag
             // Rectangular bounds conservatively approximate the visible elliptical patches.
             foreach (Transform patch in m_Mud)
             {
+                if (!patch.gameObject.activeSelf) continue;
                 sources.Add(new NavMeshBuildSource
                 {
                     shape = NavMeshBuildSourceShape.ModifierBox,

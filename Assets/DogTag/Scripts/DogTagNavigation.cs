@@ -97,9 +97,9 @@ namespace DogTag
                 for (var lane = -1; lane <= 1; lane++)
                 {
                     var z = lane * terrain.DeckLength * 0.2f;
-                    var start = m_Arena.Center + new Vector3(side * (terrain.PlatformWidth * 0.5f - 0.6f),
+                    var start = terrain.PlatformCenter + new Vector3(side * (terrain.PlatformWidth * 0.5f - 0.6f),
                         terrain.PlatformHeight, z);
-                    var landing = m_Arena.Center + new Vector3(side * (terrain.PlatformWidth * 0.5f + 1.1f), 0f, z);
+                    var landing = terrain.PlatformCenter + new Vector3(side * (terrain.PlatformWidth * 0.5f + 1.1f), 0f, z);
                     if (!TrySafeDrop(start, landing, Vector3.right * side, out var route)) continue;
                     var link = NavMesh.AddLink(new NavMeshLinkData
                     {
@@ -152,9 +152,9 @@ namespace DogTag
             // Clearance above the deck exit and in the full descent volume beyond its side.
             var highEnd = new Vector3(landing.x, start.y, landing.z);
             if (!ClearVolume(upper.position, highEnd, start.y, start.y + BodyHeight)) return false;
-            var edge = m_Arena.Center + new Vector3(
+            var edge = m_Arena.Terrain.PlatformCenter + new Vector3(
                 Mathf.Sign(outward.x) * (m_Arena.Terrain.PlatformWidth * 0.5f + BodyClearance + 0.05f),
-                0f, landing.z - m_Arena.Center.z);
+                0f, landing.z - m_Arena.Terrain.PlatformCenter.z);
             if (!ClearVolume(edge, landing, landing.y, start.y + BodyHeight)) return false;
             if (!HasGroundExit(lower.position, outward)) return false;
             route = new DropRoute { start = upper.position, end = lower.position };

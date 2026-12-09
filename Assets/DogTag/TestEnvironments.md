@@ -1,7 +1,20 @@
 # Reproducible Test Environments
 
-Use the existing DogTag scene, in Steering mode. No separate projects or Python changes
+Use DogTagV2 for the V2 scene configuration, in Steering mode. No separate projects or Python changes
 are required. Custom remains the default and preserves the original Rules configuration.
+
+## Merged Scenes
+
+- `Scenes/DogTag.unity` retains Andrew's scene settings. Its Custom rules enable
+  `andrewLayout`: a side bridge, four mud patches and a pushable central gate/divider.
+- `Scenes/DogTagV2.unity` preserves the V2 scene settings and central platform layout.
+- Both scenes use the same movement physics, stamina, observations and test-profile code.
+  The four named profiles always disable `andrewLayout`, so their maps remain comparable.
+- Custom can toggle `andrewLayout` in Rules (Python parameter `andrew_layout`).
+  Mud and platform flags still apply. Andrew terrain also supplies Joints ground contacts
+  and horizontal mud drag. Switching/restarting a case resets the gate to its closed pose.
+- The scripted NavMesh excludes the movable gate leaf; dogs can push it physically.
+  Sensor rays and tag line-of-sight include the leaf at its current position.
 
 ## Profiles
 

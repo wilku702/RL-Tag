@@ -230,6 +230,7 @@ namespace DogTag
 
             var body = go.AddComponent<DogBody>();
             body.Build(controlMode, setup, floor, arena.FloorY);
+            body.SetGroundSurfaces(arena.GroundSurfaces);
 
             // The behavior has to be fully described before the agent is enabled.
             var behavior = go.AddComponent<BehaviorParameters>();

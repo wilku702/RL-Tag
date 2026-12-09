@@ -67,6 +67,15 @@ namespace DogTag
 
         Collider m_FloorCollider;
         public Collider GroundCollider => m_FloorCollider;
+        public Collider[] GroundSurfaces
+        {
+            get
+            {
+                var surfaces = new List<Collider> { m_FloorCollider };
+                surfaces.AddRange(Terrain.GroundSurfaces);
+                return surfaces.ToArray();
+            }
+        }
         Transform m_Floor;
         readonly List<Transform> m_Stripes = new List<Transform>();
         readonly Transform[] m_Walls = new Transform[4];
@@ -77,6 +86,16 @@ namespace DogTag
         float m_BuiltSize = -1f;
         float m_PreviousDistance;
         bool m_Active;
+        Transform m_Divider;
+        Rigidbody m_GateBody;
+        HingeJoint m_GateJoint;
+        Transform m_GateLeaf;
+        Transform m_GateHingePost;
+        Transform m_GateLatchPost;
+        readonly Transform[] m_DividerSpans = new Transform[2];
+        float m_GateWidth;
+
+        public bool IsGateBody(Rigidbody body) => body != null && body == m_GateBody;
 
         public void Build(DogTagEnvironment env, int index, int seed)
         {
@@ -147,6 +166,8 @@ namespace DogTag
                 staticFriction = 0f,
                 frictionCombine = PhysicsMaterialCombine.Minimum
             };
+            BuildDivider(fenceMaterial);
+            ConfigureTerrain();
 
             m_Floor = Shapes.Part(PrimitiveType.Cube, transform, "Floor", Vector3.zero, Vector3.zero, Vector3.one, k_Grass);
             var floorCollider = m_Floor.gameObject.AddComponent<BoxCollider>();
@@ -224,10 +245,82 @@ namespace DogTag
 
         float Range(float min, float max) => min + (float)m_Random.NextDouble() * (max - min);
 
+        void BuildDivider(PhysicsMaterial material)
+        {
+            m_Divider = Shapes.Pivot(transform, "Andrew Interior Divider", Vector3.zero);
+            var hinge = Shapes.Pivot(m_Divider, "Interior Gate Hinge", Vector3.zero);
+            m_GateLeaf = Shapes.Part(PrimitiveType.Cube, hinge, "Gate Leaf", Vector3.zero,
+                Vector3.zero, Vector3.one, k_Crate);
+            m_GateLeaf.gameObject.AddComponent<BoxCollider>().sharedMaterial = material;
+            m_GateBody = hinge.gameObject.AddComponent<Rigidbody>();
+            m_GateBody.mass = 2f;
+            m_GateBody.useGravity = false;
+            m_GateBody.angularDamping = 2f;
+            m_GateBody.interpolation = RigidbodyInterpolation.Interpolate;
+            m_GateBody.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            m_GateJoint = hinge.gameObject.AddComponent<HingeJoint>();
+            m_GateJoint.axis = Vector3.up;
+            m_GateJoint.autoConfigureConnectedAnchor = false;
+            m_GateJoint.limits = new JointLimits { min = -100f, max = 100f };
+            m_GateJoint.useLimits = true;
+            m_GateHingePost = Shapes.Part(PrimitiveType.Cube, m_Divider, "Gate Hinge Post", Vector3.zero,
+                Vector3.zero, new Vector3(0.25f, 1.1f, 0.25f), k_Post);
+            m_GateLatchPost = Shapes.Part(PrimitiveType.Cube, m_Divider, "Gate Latch Post", Vector3.zero,
+                Vector3.zero, new Vector3(0.25f, 1.1f, 0.25f), k_Post);
+            m_GateHingePost.gameObject.AddComponent<BoxCollider>().sharedMaterial = material;
+            m_GateLatchPost.gameObject.AddComponent<BoxCollider>().sharedMaterial = material;
+            for (var i = 0; i < 2; i++)
+            {
+                m_DividerSpans[i] = Shapes.Part(PrimitiveType.Cube, m_Divider, "Interior Fence " + (i + 1),
+                    Vector3.zero, Vector3.zero, Vector3.one, k_Crate);
+                m_DividerSpans[i].gameObject.AddComponent<BoxCollider>().sharedMaterial = material;
+            }
+        }
+
+        void ConfigureDivider()
+        {
+            if (m_Divider == null) return;
+            m_Divider.gameObject.SetActive(Rules.andrewLayout);
+            if (!Rules.andrewLayout) return;
+            var half = Rules.arenaSize * 0.5f;
+            m_GateWidth = Mathf.Min(Rules.arenaSize * 0.21f, 4.2f);
+            m_GateHingePost.localPosition = new Vector3(-m_GateWidth * 0.5f, 0.55f, 0f);
+            m_GateLatchPost.localPosition = new Vector3(m_GateWidth * 0.5f, 0.55f, 0f);
+            m_GateJoint.connectedAnchor = transform.TransformPoint(Vector3.left * m_GateWidth * 0.5f);
+            m_GateLeaf.localPosition = new Vector3(m_GateWidth * 0.5f, 0.48f, 0f);
+            m_GateLeaf.localScale = new Vector3(m_GateWidth - 0.48f, 0.8f, 0.18f);
+            var spanLength = half - m_GateWidth * 0.5f;
+            for (var i = 0; i < 2; i++)
+            {
+                m_DividerSpans[i].localPosition = new Vector3((i == 0 ? -1f : 1f) *
+                    (half - spanLength * 0.5f), 0.48f, 0f);
+                m_DividerSpans[i].localScale = new Vector3(spanLength, 0.8f, 0.18f);
+            }
+            if (Application.isPlaying)
+            {
+                m_GateBody.position = m_GateJoint.connectedAnchor;
+                m_GateBody.rotation = transform.rotation;
+                m_GateBody.linearVelocity = Vector3.zero;
+                m_GateBody.angularVelocity = Vector3.zero;
+            }
+            else m_GateBody.transform.SetPositionAndRotation(m_GateJoint.connectedAnchor, transform.rotation);
+        }
+
+        bool NearDivider(Vector3 local, float clearance)
+        {
+            if (!Rules.andrewLayout) return false;
+            if (Mathf.Abs(local.z) <= 0.09f + clearance) return true;
+            var offset = new Vector2(local.x + m_GateWidth * 0.5f, local.z);
+            return offset.x >= -m_GateWidth * 0.18f - clearance &&
+                offset.sqrMagnitude <= (m_GateWidth + clearance) * (m_GateWidth + clearance);
+        }
+
         void ConfigureTerrain()
         {
             var steering = Env.Mode == ControlMode.Steering;
-            Terrain.Configure(Rules.arenaSize, steering && Rules.mudEnabled, steering && Rules.platformEnabled);
+            Terrain.Configure(Rules.arenaSize, (steering || Rules.andrewLayout) && Rules.mudEnabled,
+                (steering || Rules.andrewLayout) && Rules.platformEnabled, Rules.andrewLayout);
+            ConfigureDivider();
         }
 
         public float MovementMultiplier(Vector3 position) =>
@@ -338,6 +431,7 @@ namespace DogTag
                 {
                     var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
                     if (!Terrain.BlocksPlacement(p, o.radius + 0.8f) &&
+                        !NearDivider(p, o.radius + 0.2f) &&
                         placed.TrueForAll(q => (q.position - p).magnitude > q.radius + o.radius + 1.3f))
                     {
                         placed.Add((p, o.radius));
@@ -362,7 +456,7 @@ namespace DogTag
             for (var attempt = 0; attempt < 60; attempt++)
             {
                 var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
-                if (Terrain.BlocksPlacement(p, 0.9f))
+                if (Terrain.BlocksPlacement(p, 0.9f) || NearDivider(p, 0.6f))
                 {
                     continue;
                 }
@@ -390,6 +484,7 @@ namespace DogTag
                     {
                         var p = new Vector3(x, 0f, z);
                         if (Terrain.BlocksPlacement(p, 0.9f) ||
+                            NearDivider(p, 0.6f) ||
                             !obstacles.TrueForAll(q => (q.position - p).magnitude > q.radius + 0.9f)) continue;
                         var score = other.HasValue ? (other.Value - p).magnitude : 0f;
                         if (score > bestScore)
@@ -430,6 +525,8 @@ namespace DogTag
             {
                 dog.FrozenTime = Mathf.Max(0f, dog.FrozenTime - dt);
                 dog.Body.SetRole(dog.IsIt, dog.FrozenTime > 0f);
+                if (dog.Body.Mode == ControlMode.Joints && MovementMultiplier(dog.Body.Position) < 1f)
+                    dog.Body.ApplyMudDrag(dt);
             }
             var it = Dogs[ItIndex];
             var runner = Dogs[1 - ItIndex];

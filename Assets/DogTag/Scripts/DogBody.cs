@@ -414,14 +414,31 @@ namespace DogTag
                     leg.hip.slerpDrive = Drive(1f);
                     leg.knee.slerpDrive = Drive(1f);
                     leg.upperStrength = leg.lowerStrength = 1f;
-                    leg.upperContact.Touching = false;
-                    leg.lowerContact.Touching = false;
+                    leg.upperContact.Clear();
+                    leg.lowerContact.Clear();
                 }
                 Physics.SyncTransforms();
             }
-            TorsoContact.Touching = false;
+            TorsoContact.Clear();
             m_GaitPhase = 0f;
             m_SmoothedSpeed = 0f;
+        }
+
+        public void SetGroundSurfaces(Collider[] surfaces)
+        {
+            foreach (var contact in GetComponentsInChildren<GroundContact>(true))
+                contact.Surfaces = surfaces;
+        }
+
+        public void ApplyMudDrag(float deltaTime)
+        {
+            var damping = 1f - Mathf.Exp(-4f * deltaTime);
+            foreach (var body in m_Bodies)
+            {
+                var velocity = body.linearVelocity;
+                velocity.y = 0f;
+                body.AddForce(-velocity * damping, ForceMode.VelocityChange);
+            }
         }
 
         /// <summary>Use ground support for ramps, or retain the original flat movement.</summary>

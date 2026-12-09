@@ -94,6 +94,7 @@ namespace DogTag.EditorTools
                 }
                 env.testEnvironment = TestEnvironment.Custom;
                 Require(env.ResolveRules(null).obstacleCount == 9, "Custom restored after preset switching");
+                CheckAndrewLayout(env);
                 env.controlMode = ControlMode.Joints;
                 env.testEnvironment = TestEnvironment.Platform;
                 var rejected = false;
@@ -124,6 +125,71 @@ namespace DogTag.EditorTools
             Require(arena.Terrain.transform.Find("Mud").gameObject.activeSelf == mud &&
                 arena.Terrain.transform.Find("Double Ramp Platform").gameObject.activeSelf == platform,
                 "Actual terrain activation: " + preset);
+        }
+
+        static void CheckAndrewLayout(DogTagEnvironment env)
+        {
+            env.rules.andrewLayout = true;
+            var arena = new GameObject("Andrew Merge Checks").AddComponent<TagArena>();
+            arena.BuildPreview(env);
+            var bodies = arena.GetComponentsInChildren<DogBody>();
+            for (var i = 0; i < 2; i++)
+            {
+                arena.Dogs[i] = env.CreateDog(arena, i, arena.GroundCollider);
+                arena.Dogs[i].Body.Torso.transform.SetParent(arena.transform, true);
+                UnityEngine.Object.DestroyImmediate(bodies[i].gameObject);
+            }
+            arena.ResetEpisode(false);
+            Require(arena.Rules.andrewLayout, "Custom preserves Andrew layout");
+            var divider = arena.transform.Find("Andrew Interior Divider");
+            var gate = divider.Find("Interior Gate Hinge").GetComponent<Rigidbody>();
+            Require(divider.gameObject.activeSelf && arena.IsGateBody(gate), "Andrew pushable gate retained");
+            Require(Mathf.Abs(arena.Terrain.PlatformCenter.x + 7.5f) < 0.001f &&
+                Mathf.Abs(arena.Terrain.PlatformHeight - 1.1f) < 0.001f &&
+                Mathf.Abs(arena.Terrain.DeckLength - 1.1f) < 0.001f,
+                "Andrew side bridge dimensions retained");
+            Physics.SyncTransforms();
+            foreach (var side in new[] { -1f, 1f })
+            {
+                var origin = new Vector3(-7.5f, 3f, side * 1.85f);
+                Require(Physics.Raycast(origin, Vector3.down, out var hit, 4f) &&
+                    Mathf.Abs(hit.point.y - 0.55f) < 0.02f, "Andrew solid ramp joins deck and ground");
+            }
+            Require(arena.Dogs[0].Body.TorsoContact.Surfaces.Length == 4,
+                "Ground contact tracks floor, deck and both ramps");
+            foreach (var x in new[] { -4.8f, 4.8f })
+                foreach (var z in new[] { -3.8f, 3.8f })
+                    Require(arena.Terrain.IsMud(new Vector3(x, DogBody.StandHeight, z)),
+                        "Andrew mud slows at " + x + ", " + z);
+            foreach (var body in arena.GetComponentsInChildren<DogBody>())
+            {
+                var p = body.Position - arena.Center;
+                Require(Mathf.Abs(p.z) > 0.69f && !arena.Terrain.BlocksPlacement(p, 0.6f),
+                    "Andrew spawn avoids divider and terrain");
+            }
+            // The moving gate must block visibility and captures despite having a rigidbody.
+            arena.Dogs[0].Body.Place(new Vector3(0f, 0f, -0.4f), 0f);
+            arena.Dogs[1].Body.Place(new Vector3(0f, 0f, 0.4f), 180f);
+            Physics.SyncTransforms();
+            Require(!arena.Dogs[0].HasLineOfSight() && !arena.CanTag(arena.Dogs[0], arena.Dogs[1]),
+                "Closed moving gate blocks visibility and tags");
+            gate.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+            Physics.SyncTransforms();
+            Require(arena.Dogs[0].HasLineOfSight() && arena.CanTag(arena.Dogs[0], arena.Dogs[1]),
+                "Open moving gate permits visibility and tags");
+            arena.ResetEpisode(false);
+            Require(Quaternion.Angle(gate.transform.rotation, arena.transform.rotation) < 0.001f,
+                "Episode reset closes Andrew gate");
+            env.testEnvironment = TestEnvironment.Platform;
+            arena.ResetEpisode(false);
+            Require(!arena.Rules.andrewLayout && !divider.gameObject.activeSelf &&
+                arena.Terrain.PlatformCenter == arena.Center, "V2 preset excludes Andrew terrain");
+            env.testEnvironment = TestEnvironment.Custom;
+            arena.ResetEpisode(false);
+            Require(arena.Rules.andrewLayout && divider.gameObject.activeSelf,
+                "Switching back restores Andrew terrain");
+            UnityEngine.Object.DestroyImmediate(arena.gameObject);
+            env.rules.andrewLayout = false;
         }
 
         static float[] Snapshot(TagArena arena)
