@@ -59,7 +59,7 @@ def main() -> None:
         other = NumpyPolicy.load(args.opponent)
         opponent, label = player(other), other.name
     if args.opponent == "keyboard":
-        print("You are Pepper: arrow keys to move, right Shift to sprint. Click the Unity window first.")
+        print("You are Pepper: arrow keys to move, right Shift to sprint, hold right Ctrl to bite. Click the Unity window first.")
 
     env = EpisodeOutcome(DogTagEnv(control=control, opponent=opponent, render_mode="human" if args.render else None,
                                    launch=not args.editor, params=parse_params(args.param)))

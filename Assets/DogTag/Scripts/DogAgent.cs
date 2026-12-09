@@ -62,12 +62,13 @@ namespace DogTag
         const float k_SpeedScale = 1f / 8f;
         const float k_RayHeight = 0.5f;
 
-        public static int ObservationSize(ControlMode mode, bool terrainObservations = false) =>
-            mode == ControlMode.Steering ? SharedObservationSize + (terrainObservations ? TerrainObservationSize : 0) :
-                SharedObservationSize + JointObservationSize;
+        public static int ObservationSize(ControlMode mode, bool terrainObservations = false, bool railYards = false) =>
+            SharedObservationSize + (railYards ? 1 : 0) + (mode == ControlMode.Steering
+                ? (terrainObservations ? TerrainObservationSize : 0)
+                : JointObservationSize);
 
-        public static int ActionSize(ControlMode mode) =>
-            mode == ControlMode.Steering ? SteeringActionSize : DogBody.JointActionSize;
+        public static int ActionSize(ControlMode mode, bool railYards = false) =>
+            (mode == ControlMode.Steering ? SteeringActionSize : DogBody.JointActionSize) + (railYards ? 1 : 0);
 
         public TagArena Arena;
         public int Index;
@@ -94,7 +95,8 @@ namespace DogTag
             UsesTerrainObservations = enabled && Body.Mode == ControlMode.Steering;
             var behavior = GetComponent<Unity.MLAgents.Policies.BehaviorParameters>();
             if (behavior != null)
-                behavior.BrainParameters.VectorObservationSize = ObservationSize(Body.Mode, UsesTerrainObservations);
+                behavior.BrainParameters.VectorObservationSize = ObservationSize(Body.Mode, UsesTerrainObservations,
+                    Arena != null && Arena.HasRailYards);
         }
 
         readonly float[] m_JointActions = new float[DogBody.JointActionSize];
@@ -187,6 +189,8 @@ namespace DogTag
             {
                 sensor.AddObservation(m_Rays[i] / rayLength);
             }
+            if (Arena.HasRailYards)
+                sensor.AddObservation(Body.IsBiting ? 1f : 0f);
 
             if (Body.Mode == ControlMode.Joints)
             {
@@ -247,7 +251,7 @@ namespace DogTag
             for (var h = 0; h < count; h++)
             {
                 var body = m_Hits[h].collider.attachedRigidbody;
-                if ((body == null || Arena.IsGateBody(body)) && m_Hits[h].distance < nearest)
+                if ((body == null || Arena.IsGateBody(body) || Arena.IsRailCrate(body)) && m_Hits[h].distance < nearest)
                 {
                     nearest = m_Hits[h].distance;
                 }
@@ -269,6 +273,8 @@ namespace DogTag
             var a = actions.ContinuousActions;
             var dt = Time.fixedDeltaTime;
             var frozen = FrozenTime > 0f;
+            if (Arena.HasRailYards)
+                Arena.SetCrateBite(Body, !frozen && a[a.Length - 1] > .5f);
             if (Body.Mode == ControlMode.Steering)
             {
                 var move = frozen ? 0f : Mathf.Clamp(a[0], -1f, 1f);
@@ -304,11 +310,11 @@ namespace DogTag
                 a[i] = 0f;
             }
             float move = 0f, turn = 0f;
-            var sprint = false;
+            bool sprint = false, bite = false;
             switch (heuristic)
             {
                 case HeuristicMode.Keyboard:
-                    ReadKeyboard(ref move, ref turn, ref sprint);
+                    ReadKeyboard(ref move, ref turn, ref sprint, ref bite);
                     break;
                 case HeuristicMode.Scripted:
                     Scripted(ref move, ref turn, ref sprint);
@@ -325,9 +331,11 @@ namespace DogTag
             {
                 Trot(a, move, turn);
             }
+            if (Arena.HasRailYards)
+                a[a.Length - 1] = bite ? 1f : 0f;
         }
 
-        void ReadKeyboard(ref float move, ref float turn, ref bool sprint)
+        void ReadKeyboard(ref float move, ref float turn, ref bool sprint, ref bool bite)
         {
             var keyboard = Keyboard.current;
             if (keyboard == null)
@@ -339,12 +347,14 @@ namespace DogTag
                 move = (keyboard.wKey.isPressed ? 1f : 0f) - (keyboard.sKey.isPressed ? 1f : 0f);
                 turn = (keyboard.dKey.isPressed ? 1f : 0f) - (keyboard.aKey.isPressed ? 1f : 0f);
                 sprint = keyboard.leftShiftKey.isPressed;
+                bite = keyboard.eKey.isPressed;
             }
             else
             {
                 move = (keyboard.upArrowKey.isPressed ? 1f : 0f) - (keyboard.downArrowKey.isPressed ? 1f : 0f);
                 turn = (keyboard.rightArrowKey.isPressed ? 1f : 0f) - (keyboard.leftArrowKey.isPressed ? 1f : 0f);
                 sprint = keyboard.rightShiftKey.isPressed;
+                bite = keyboard.rightCtrlKey.isPressed;
             }
         }
 

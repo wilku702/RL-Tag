@@ -10,10 +10,16 @@ Unity simulates the game with ML-Agents; Python drives the dogs through a
 ## The game
 
 Two procedurally modelled dogs, Biscuit (golden, floppy ears) and Pepper (grey, pointy ears), in a
-fenced 20 × 20 m lawn with eight randomly placed crates and bushes, four mud patches that slow both
-dogs, and a fence that spans the middle of the lawn. Its central hinged gate swings in either
-direction when pushed. A gray bridge to its left provides a second crossing via ramps on both
-sides of the fence. One dog is "it" (red ring and orb).
+fenced 20 × 20 m lawn with two wooden crates, two trees, and a gray ramp bridge in the middle.
+One dog is "it" (red ring and orb).
+
+The upper-left and lower-right corners each have an L-shaped white fence with open gaps and three
+blocky minecarts on wood-and-steel tracks. Both inner tracks join the top and bottom rails of the outer loop.
+The rails pass through the fence gaps. Each minecart slides on its own straight segment. A dog can push a minecart by
+contact, or hold its `bite` action above 0.5 near a handle and move backward to pull it. Crates travel
+only along their marked tracks. The `biting_crate` observation indicates a successful grip.
+Rebuild the Unity player and start a new training run for this action and observation layout.
+This layout is enabled in `DogTag.unity`. `DogTagV2.unity` keeps its terrain scenario configuration.
 The chaser tags by getting within 1.1 m (centre to centre). By default a tag ends the episode; with
 `tag_ends_episode=0` roles swap instead and the new chaser is frozen for 2 s. Episodes last 30 s.
 
@@ -24,8 +30,8 @@ chaser loses it), plus a small shaping term for distance closed (`distance_rewar
 
 | | `steering` | `joints` |
 |---|---|---|
-| Actions | 3: move, turn, sprint | 21: hip pitch/roll + knee per leg, 8 joint strengths, yaw assist |
-| Observations | 37 | 72 (37 + torso orientation, joint angles, strengths, foot contacts) |
+| Actions | 4: move, turn, sprint, bite | 22: joint controls, yaw assist, bite |
+| Observations | 38 | 73 (38 + torso orientation, joint angles, strengths, foot contacts) |
 | Body | planar rigidbody, legs animated | articulated ragdoll (ConfigurableJoints), Puppo/Huggy style |
 | Decision every | 5 physics steps (0.1 s) | 3 physics steps (0.06 s) |
 
@@ -120,9 +126,9 @@ PPO from [Stable-Baselines3](https://stable-baselines3.readthedocs.io), in two s
   scripted dog (`--scripted-envs`), which stops the pair drifting into habits that only work
   against each other and gives a fixed yardstick.
 - For self-play across every training environment, start with
-  `python -m dogtag.train --opponent selfplay --scripted-envs 0 --name selfplay_gate`.
+  `python -m dogtag.train --opponent selfplay --scripted-envs 0 --name selfplay_yards`.
   In this configuration both dogs are driven by policies through Python, including while they
-  learn to navigate the divider and push the gate.
+  learn to navigate the fence gaps and move the crates.
 - **What to watch:** `scripted/chaser_win_rate` and `scripted/runner_win_rate` (tags made as
   chaser, escapes as runner, over the last 200 episodes per pairing), and `scripted/chaser_seconds`
   / `scripted/runner_seconds` (time to tag, time survived). In self-play, `latest/...` and
@@ -146,10 +152,12 @@ in edit mode the scene shows a static preview of them (a child of **DogTag Envir
 EditorOnly and removed on Play). After changing settings, refresh it with **DogTag > Rebuild Preview**.
 
 Press Play. Without Python, Biscuit follows the
-keyboard (WASD, Left Shift to sprint) and Pepper the scripted policy. **C** cycles the camera,
+keyboard (WASD, Left Shift to sprint, hold **E** to bite) and Pepper the scripted policy.
+If Pepper is set to Keyboard, use the arrow keys, Right Shift to sprint, and hold **Right Ctrl**
+to bite. Face a crate handle and back up while holding bite to pull it. **C** cycles the camera,
 **N** moves to the next arena. Everything is configured on the **DogTag Environment** object:
-control mode, number of arenas, rules, dog colours and controllers. The interior gate starts closed
-each round and swings when a dog pushes it. The existing obstacle rays detect the gate as it moves.
+control mode, number of arenas, rules, dog colours and controllers. The obstacle rays detect
+the sliding crates as they move.
 
 ## How it works
 

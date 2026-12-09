@@ -18,7 +18,7 @@ def chase_or_flee(obs: np.ndarray) -> np.ndarray:
         dx, dz = -dx, -dz
     angle = np.arctan2(dx, dz)  # 0 = straight ahead, positive = to the right
     turn = np.clip(angle / (np.pi / 4), -1.0, 1.0)
-    return np.array([1.0, turn, 1.0 if abs(angle) < 0.5 else -1.0], dtype=np.float32)
+    return np.array([1.0, turn, 1.0 if abs(angle) < 0.5 else -1.0, 0.0], dtype=np.float32)
 
 
 def main() -> None:

@@ -39,6 +39,7 @@ namespace DogTag
         [Tooltip("Opt-in steering observation format: 44 values instead of 37. Requires matching Python/model " +
             "changes. Captured when dogs are created; stop Play before changing. Joints stays at 72 values.")]
         public bool includeTerrainObservations;
+        public bool enableRailYards;
 
         [Tooltip("Copies of the arena, each with its own two dogs. Command line: --dogtag-arenas N")]
         [Range(1, 64)]
@@ -236,9 +237,9 @@ namespace DogTag
             var behavior = go.AddComponent<BehaviorParameters>();
             behavior.BehaviorName = BehaviorName;
             behavior.TeamId = index;
-            behavior.BrainParameters.VectorObservationSize = DogAgent.ObservationSize(controlMode, includeTerrainObservations);
+            behavior.BrainParameters.VectorObservationSize = DogAgent.ObservationSize(controlMode, includeTerrainObservations, enableRailYards);
             behavior.BrainParameters.NumStackedVectorObservations = 1;
-            behavior.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(DogAgent.ActionSize(controlMode));
+            behavior.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(DogAgent.ActionSize(controlMode, enableRailYards));
             behavior.BehaviorType = setup.heuristicOnly ? BehaviorType.HeuristicOnly : BehaviorType.Default;
 
             var agent = go.AddComponent<DogAgent>();
@@ -384,6 +385,8 @@ namespace DogTag
                     $"<color=#ff5a5a><b>IT:</b></color> {it.name}{(it.FrozenTime > 0f ? "  (counting...)" : "")}\n" +
                     $"Tags  {dogs[0].name} <b>{arena.Score[0]}</b> : <b>{arena.Score[1]}</b> {dogs[1].name}\n" +
                     $"{dogs[0].name}: {ControllerName(dogs[0])}   {dogs[1].name}: {ControllerName(dogs[1])}";
+                if (enableRailYards)
+                    text += "\n<size=12>Hold E (Biscuit) or Right Ctrl (Pepper) to bite a minecart handle</size>";
                 var width = Mathf.Min(470f, Screen.width / scale - 24f);
                 if (width <= 0f) return;
                 var headerHeight = m_HudStyle.CalcHeight(new GUIContent(text), width);

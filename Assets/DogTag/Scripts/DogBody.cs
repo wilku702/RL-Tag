@@ -86,6 +86,15 @@ namespace DogTag
         Vector3[] m_RestPosition;
         Quaternion[] m_RestRotation;
         Transform m_HeadPivot;
+        Transform m_Jaw;
+        public bool IsBiting { get; private set; }
+        public Vector3 MouthPosition => Torso.position + Torso.rotation * new Vector3(0f, .18f, .73f);
+
+        public void SetBite(bool biting)
+        {
+            IsBiting = biting;
+            m_Jaw.localPosition = new Vector3(0f, biting ? -.052f : -.075f, .23f);
+        }
         Transform m_TailPivot;
         Transform m_EarLeft;
         Transform m_EarRight;
@@ -237,6 +246,8 @@ namespace DogTag
             m_HeadPivot = Shapes.Pivot(visual, "Head", new Vector3(0f, 0.22f, 0.45f));
             Shapes.Part(PrimitiveType.Sphere, m_HeadPivot, "Skull", new Vector3(0f, 0.05f, 0.05f), Vector3.zero, new Vector3(0.32f, 0.3f, 0.32f), fur);
             Shapes.Part(PrimitiveType.Sphere, m_HeadPivot, "Muzzle", new Vector3(0f, -0.01f, 0.2f), Vector3.zero, new Vector3(0.17f, 0.14f, 0.22f), accent);
+            m_Jaw = Shapes.Part(PrimitiveType.Sphere, m_HeadPivot, "Lower Jaw", new Vector3(0f, -.075f, .23f),
+                Vector3.zero, new Vector3(.14f, .055f, .18f), accent);
             Shapes.Part(PrimitiveType.Sphere, m_HeadPivot, "Nose", new Vector3(0f, 0.035f, 0.305f), Vector3.zero, Vector3.one * 0.065f, k_Dark);
             m_Tongue = Shapes.Part(PrimitiveType.Capsule, m_HeadPivot, "Tongue", new Vector3(0f, -0.08f, 0.25f), new Vector3(70f, 0f, 0f), new Vector3(0.06f, 0.045f, 0.02f), k_Tongue);
             for (var s = -1; s <= 1; s += 2)
@@ -615,11 +626,11 @@ namespace DogTag
                 m_EarLeft.localRotation = Quaternion.Euler(-25f * drive, 0f, -15f - bounce);
                 m_EarRight.localRotation = Quaternion.Euler(-25f * drive, 0f, 15f + bounce);
             }
-            m_Tongue.gameObject.SetActive(m_SmoothedSpeed > runSpeed * 0.8f);
+            m_Tongue.gameObject.SetActive(!IsBiting && m_SmoothedSpeed > runSpeed * 0.8f);
 
             // Head turns towards the other dog.
             var yaw = 0f;
-            if (LookTarget != null)
+            if (!IsBiting && LookTarget != null)
             {
                 var to = Torso.transform.InverseTransformPoint(LookTarget.position);
                 yaw = Mathf.Clamp(Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, -50f, 50f);

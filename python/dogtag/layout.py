@@ -30,7 +30,7 @@ _SHARED_OBS = [
     "opponent_stamina",
     "time_left",
     "line_of_sight",
-] + [f"ray_{i * 360 // RAY_COUNT:03d}" for i in range(RAY_COUNT)]
+] + [f"ray_{i * 360 // RAY_COUNT:03d}" for i in range(RAY_COUNT)] + ["biting_crate"]
 
 _JOINT_OBS = (
     ["gravity_x", "gravity_y", "gravity_z", "spin_x", "spin_y", "spin_z", "height"]
@@ -39,11 +39,11 @@ _JOINT_OBS = (
     + [f"{leg}_{part}_contact" for leg in LEGS for part in ("upper", "lower")]
 )
 
-_STEERING_ACTIONS = ["move", "turn", "sprint"]
+_STEERING_ACTIONS = ["move", "turn", "sprint", "bite"]
 _JOINT_ACTIONS = (
     [f"{leg}_{axis}" for leg in LEGS for axis in ("hip_pitch", "hip_roll", "knee")]
     + [f"{leg}_{part}_strength" for leg in LEGS for part in ("upper", "lower")]
-    + ["yaw_assist"]
+    + ["yaw_assist", "bite"]
 )
 
 # Index of each named observation, e.g. OBS["is_it"] == 0. Shared by both control modes.

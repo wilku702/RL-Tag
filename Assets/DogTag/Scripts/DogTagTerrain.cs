@@ -23,7 +23,7 @@ namespace DogTag
         Transform m_Platform;
         static Mesh s_RampMesh;
 
-        public void Configure(float size, bool mud, bool platform, bool andrewLayout = false)
+        public void Configure(float size, bool mud, bool platform, bool andrewLayout = false, bool centerPlatform = false)
         {
             m_Scale = Mathf.Min(1f, size / 20f);
             m_AndrewLayout = andrewLayout;
@@ -35,7 +35,7 @@ namespace DogTag
             m_PlatformEnabled = platform;
             m_Mud.gameObject.SetActive(mud);
             m_Platform.gameObject.SetActive(platform);
-            m_Platform.localPosition = new Vector3(andrewLayout ? -size * 0.375f : 0f, 0f, 0f);
+            m_Platform.localPosition = new Vector3(andrewLayout && !centerPlatform ? -size * 0.375f : 0f, 0f, 0f);
             m_Platform.localScale = new Vector3(PlatformWidth / 3.5f, PlatformHeight / 1.2f,
                 PlatformHalfLength / 5f);
             // The short Andrew deck and ramps share the same solid wedge mesh, but need

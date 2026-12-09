@@ -81,6 +81,13 @@ namespace DogTag
         readonly Transform[] m_Walls = new Transform[4];
         readonly Transform[] m_Posts = new Transform[4];
         readonly Obstacle[] m_Obstacles = new Obstacle[MaxObstacles];
+        static readonly Vector3[] k_RailYardObstacleSlots =
+        {
+            new Vector3(-.13f, 0f, -.19f), new Vector3(.13f, 0f, .19f),
+            new Vector3(-.12f, 0f, -.04f), new Vector3(.12f, 0f, .04f)
+        };
+        RailYard m_UpperLeftYard;
+        RailYard m_LowerRightYard;
         readonly bool[] m_Fallen = new bool[2];
         System.Random m_Random;
         float m_BuiltSize = -1f;
@@ -96,6 +103,22 @@ namespace DogTag
         float m_GateWidth;
 
         public bool IsGateBody(Rigidbody body) => body != null && body == m_GateBody;
+        public bool HasRailYards => m_UpperLeftYard != null;
+
+        public bool IsRailCrate(Rigidbody body) => HasRailYards &&
+            (m_UpperLeftYard.IsCrate(body) || m_LowerRightYard.IsCrate(body));
+
+        public void SetCrateBite(DogBody dog, bool requested)
+        {
+            m_UpperLeftYard.SetBite(dog, requested);
+            m_LowerRightYard.SetBite(dog, requested);
+        }
+
+        bool NearRailYards(Vector3 local, float clearance) => HasRailYards &&
+            (m_UpperLeftYard.Overlaps(local, clearance) || m_LowerRightYard.Overlaps(local, clearance));
+
+        bool RailYardsBlockSpawn(Vector3 local) => HasRailYards &&
+            (m_UpperLeftYard.BlocksSpawn(local, .45f) || m_LowerRightYard.BlocksSpawn(local, .45f));
 
         public void Build(DogTagEnvironment env, int index, int seed)
         {
@@ -167,6 +190,11 @@ namespace DogTag
                 frictionCombine = PhysicsMaterialCombine.Minimum
             };
             BuildDivider(fenceMaterial);
+            if (env.enableRailYards)
+            {
+                m_UpperLeftYard = new RailYard(transform, fenceMaterial, "Upper Left Rail Yard", oppositeCorner: false);
+                m_LowerRightYard = new RailYard(transform, fenceMaterial, "Lower Right Rail Yard", oppositeCorner: true);
+            }
             ConfigureTerrain();
 
             m_Floor = Shapes.Part(PrimitiveType.Cube, transform, "Floor", Vector3.zero, Vector3.zero, Vector3.one, k_Grass);
@@ -191,14 +219,26 @@ namespace DogTag
                 o.crateCollider.center = new Vector3(0f, 0.5f, 0f);
                 o.crateCollider.sharedMaterial = fenceMaterial;
 
-                o.bush = Shapes.Pivot(o.root, "Bush", Vector3.zero);
-                Shapes.Part(PrimitiveType.Sphere, o.bush, "Leaves", new Vector3(0f, 0.5f, 0f), Vector3.zero, new Vector3(2f, 1.25f, 2f), k_Bush);
-                Shapes.Part(PrimitiveType.Sphere, o.bush, "LeavesTop", new Vector3(0.25f, 0.9f, -0.15f), Vector3.zero, new Vector3(1.2f, 0.9f, 1.2f), k_BushLight);
-                Shapes.Part(PrimitiveType.Sphere, o.bush, "LeavesSide", new Vector3(-0.45f, 0.6f, 0.3f), Vector3.zero, new Vector3(1.1f, 0.85f, 1.1f), k_BushLight);
+                o.bush = Shapes.Pivot(o.root, HasRailYards ? "Tree" : "Bush", Vector3.zero);
+                if (HasRailYards)
+                {
+                    Shapes.Part(PrimitiveType.Cylinder, o.bush, "Trunk", new Vector3(0f, .65f, 0f), Vector3.zero,
+                        new Vector3(.38f, .65f, .38f), k_Post);
+                    Shapes.Part(PrimitiveType.Sphere, o.bush, "Canopy", new Vector3(0f, 1.55f, 0f), Vector3.zero,
+                        new Vector3(1.8f, 1.38f, 1.8f), k_Bush);
+                    Shapes.Part(PrimitiveType.Sphere, o.bush, "Crown", new Vector3(.2f, 2f, -.13f), Vector3.zero,
+                        new Vector3(1.2f, 1.1f, 1.2f), k_BushLight);
+                }
+                else
+                {
+                    Shapes.Part(PrimitiveType.Sphere, o.bush, "Leaves", new Vector3(0f, 0.5f, 0f), Vector3.zero, new Vector3(2f, 1.25f, 2f), k_Bush);
+                    Shapes.Part(PrimitiveType.Sphere, o.bush, "LeavesTop", new Vector3(0.25f, 0.9f, -0.15f), Vector3.zero, new Vector3(1.2f, 0.9f, 1.2f), k_BushLight);
+                    Shapes.Part(PrimitiveType.Sphere, o.bush, "LeavesSide", new Vector3(-0.45f, 0.6f, 0.3f), Vector3.zero, new Vector3(1.1f, 0.85f, 1.1f), k_BushLight);
+                }
                 o.bushCollider = o.bush.gameObject.AddComponent<CapsuleCollider>();
-                o.bushCollider.center = new Vector3(0f, 0.6f, 0f);
-                o.bushCollider.radius = 1f;
-                o.bushCollider.height = 2.4f;
+                o.bushCollider.center = new Vector3(0f, HasRailYards ? .65f : .6f, 0f);
+                o.bushCollider.radius = HasRailYards ? .21f : 1f;
+                o.bushCollider.height = HasRailYards ? 1.3f : 2.4f;
                 o.bushCollider.sharedMaterial = fenceMaterial;
                 o.root.gameObject.SetActive(false);
                 m_Obstacles[i] = o;
@@ -280,8 +320,8 @@ namespace DogTag
         void ConfigureDivider()
         {
             if (m_Divider == null) return;
-            m_Divider.gameObject.SetActive(Rules.andrewLayout);
-            if (!Rules.andrewLayout) return;
+            m_Divider.gameObject.SetActive(Rules.andrewLayout && !HasRailYards);
+            if (!m_Divider.gameObject.activeSelf) return;
             var half = Rules.arenaSize * 0.5f;
             m_GateWidth = Mathf.Min(Rules.arenaSize * 0.21f, 4.2f);
             m_GateHingePost.localPosition = new Vector3(-m_GateWidth * 0.5f, 0.55f, 0f);
@@ -308,7 +348,7 @@ namespace DogTag
 
         bool NearDivider(Vector3 local, float clearance)
         {
-            if (!Rules.andrewLayout) return false;
+            if (!Rules.andrewLayout || HasRailYards) return false;
             if (Mathf.Abs(local.z) <= 0.09f + clearance) return true;
             var offset = new Vector2(local.x + m_GateWidth * 0.5f, local.z);
             return offset.x >= -m_GateWidth * 0.18f - clearance &&
@@ -319,8 +359,13 @@ namespace DogTag
         {
             var steering = Env.Mode == ControlMode.Steering;
             Terrain.Configure(Rules.arenaSize, (steering || Rules.andrewLayout) && Rules.mudEnabled,
-                (steering || Rules.andrewLayout) && Rules.platformEnabled, Rules.andrewLayout);
+                (steering || Rules.andrewLayout) && Rules.platformEnabled, Rules.andrewLayout, centerPlatform: HasRailYards);
             ConfigureDivider();
+            if (HasRailYards)
+            {
+                m_UpperLeftYard.Layout(Rules.arenaSize);
+                m_LowerRightYard.Layout(Rules.arenaSize);
+            }
         }
 
         public float MovementMultiplier(Vector3 position) =>
@@ -409,11 +454,12 @@ namespace DogTag
                 {
                     continue;
                 }
-                var isCrate = m_Random.NextDouble() < 0.5;
+                var isCrate = HasRailYards ? i % 2 == 0 : m_Random.NextDouble() < 0.5;
                 Vector3 scale;
                 if (isCrate)
                 {
-                    scale = new Vector3(Range(0.8f, 2f), Range(0.8f, 1.2f), Range(0.8f, 2f));
+                    var maxWidth = HasRailYards ? 1.25f : 2f;
+                    scale = new Vector3(Range(0.8f, maxWidth), Range(0.8f, 1.2f), Range(0.8f, maxWidth));
                     o.radius = 0.5f * new Vector2(scale.x, scale.z).magnitude;
                 }
                 else
@@ -431,7 +477,7 @@ namespace DogTag
                 {
                     var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
                     if (!Terrain.BlocksPlacement(p, o.radius + 0.8f) &&
-                        !NearDivider(p, o.radius + 0.2f) &&
+                        !NearDivider(p, o.radius + 0.2f) && !NearRailYards(p, o.radius + .15f) &&
                         placed.TrueForAll(q => (q.position - p).magnitude > q.radius + o.radius + 1.3f))
                     {
                         placed.Add((p, o.radius));
@@ -445,6 +491,23 @@ namespace DogTag
                     }
                 }
             }
+            if (HasRailYards && Rules.obstacleCount == k_RailYardObstacleSlots.Length && placed.Count != Rules.obstacleCount)
+            {
+                placed.Clear();
+                var width = Mathf.Min(Rules.arenaSize * .04f, .8f);
+                for (var i = 0; i < k_RailYardObstacleSlots.Length; i++)
+                {
+                    var obstacle = m_Obstacles[i];
+                    var position = k_RailYardObstacleSlots[i] * Rules.arenaSize;
+                    obstacle.crate.gameObject.SetActive(i % 2 == 0);
+                    obstacle.bush.gameObject.SetActive(i % 2 != 0);
+                    obstacle.root.localPosition = position;
+                    obstacle.root.localRotation = Quaternion.identity;
+                    obstacle.root.localScale = new Vector3(width, 1f, width);
+                    obstacle.root.gameObject.SetActive(true);
+                    placed.Add((position, width * .9f));
+                }
+            }
             return placed;
         }
 
@@ -456,7 +519,7 @@ namespace DogTag
             for (var attempt = 0; attempt < 60; attempt++)
             {
                 var p = new Vector3(Range(-half + margin, half - margin), 0f, Range(-half + margin, half - margin));
-                if (Terrain.BlocksPlacement(p, 0.9f) || NearDivider(p, 0.6f))
+                if (Terrain.BlocksPlacement(p, HasRailYards ? .45f : .9f) || NearDivider(p, 0.6f) || RailYardsBlockSpawn(p))
                 {
                     continue;
                 }
@@ -483,8 +546,8 @@ namespace DogTag
                     for (var z = -half + margin; z <= half - margin; z += 0.5f)
                     {
                         var p = new Vector3(x, 0f, z);
-                        if (Terrain.BlocksPlacement(p, 0.9f) ||
-                            NearDivider(p, 0.6f) ||
+                        if (Terrain.BlocksPlacement(p, HasRailYards ? .45f : .9f) ||
+                            NearDivider(p, 0.6f) || RailYardsBlockSpawn(p) ||
                             !obstacles.TrueForAll(q => (q.position - p).magnitude > q.radius + 0.9f)) continue;
                         var score = other.HasValue ? (other.Value - p).magnitude : 0f;
                         if (score > bestScore)
@@ -520,6 +583,11 @@ namespace DogTag
                 return;
             }
             var dt = Time.fixedDeltaTime;
+            if (HasRailYards)
+            {
+                m_UpperLeftYard.Step(dt);
+                m_LowerRightYard.Step(dt);
+            }
             EpisodeStep++;
             foreach (var dog in Dogs)
             {

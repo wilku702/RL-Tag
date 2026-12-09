@@ -212,7 +212,7 @@ class DogTagEnv(gym.Env):
     """Dog tag from one dog's point of view.
 
     Args:
-        control: "steering" (3 actions: move, turn, sprint) or "joints" (21 leg joint actions).
+        control: "steering" (move, turn, sprint, bite) or "joints" (21 body actions plus bite).
         opponent: who drives the other dog. "scripted" (a chase/flee heuristic), "idle" or
             "keyboard" run inside Unity; "random", or any callable ``policy(obs) -> action``,
             runs in Python (use a frozen copy of your own policy for self-play).
