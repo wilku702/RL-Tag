@@ -54,6 +54,9 @@ namespace DogTag
         float m_Size;
         float m_CrateWidth;
 
+        public bool Active => m_Root.gameObject.activeSelf;
+        public void SetActive(bool active) => m_Root.gameObject.SetActive(active);
+
         public RailYard(Transform parent, PhysicsMaterial material, string name, bool oppositeCorner)
         {
             m_Root = Shapes.Pivot(parent, name, Vector3.zero);

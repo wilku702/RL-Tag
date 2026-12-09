@@ -36,10 +36,9 @@ namespace DogTag
             "Command line: --dogtag-control steering|joints")]
         public ControlMode controlMode = ControlMode.Steering;
 
-        [Tooltip("Opt-in steering observation format: 44 values instead of 37. Requires matching Python/model " +
-            "changes. Captured when dogs are created; stop Play before changing. Joints stays at 72 values.")]
+        [Tooltip("Opt-in steering observation format: 45 values instead of 38. Requires matching Python/model " +
+            "changes. Captured when dogs are created; stop Play before changing. Joints stays at 73 values.")]
         public bool includeTerrainObservations;
-        public bool enableRailYards;
 
         [Tooltip("Copies of the arena, each with its own two dogs. Command line: --dogtag-arenas N")]
         [Range(1, 64)]
@@ -116,12 +115,12 @@ namespace DogTag
         GUIStyle m_StaminaNameStyle;
         GUIStyle m_StaminaStatusStyle;
         bool m_RestartTestRequested;
-        static readonly string[] s_TestNames = { "Empty", "Obstacles", "Mud", "Platform" };
+        static readonly string[] s_TestNames = { "Empty", "Obstacles", "Mud", "Platform", "Gate", "Rail Yards" };
 
         public TestEnvironment ResolveTestEnvironment(EnvironmentParameters parameters)
         {
             return parameters == null ? testEnvironment : (TestEnvironment)Mathf.Clamp(
-                Mathf.RoundToInt(parameters.GetWithDefault("test_environment", (float)testEnvironment)), 0, 4);
+                Mathf.RoundToInt(parameters.GetWithDefault("test_environment", (float)testEnvironment)), 0, (int)TestEnvironment.RailYards);
         }
 
         public int ResolveTestSeed(EnvironmentParameters parameters)
@@ -237,9 +236,9 @@ namespace DogTag
             var behavior = go.AddComponent<BehaviorParameters>();
             behavior.BehaviorName = BehaviorName;
             behavior.TeamId = index;
-            behavior.BrainParameters.VectorObservationSize = DogAgent.ObservationSize(controlMode, includeTerrainObservations, enableRailYards);
+            behavior.BrainParameters.VectorObservationSize = DogAgent.ObservationSize(controlMode, includeTerrainObservations);
             behavior.BrainParameters.NumStackedVectorObservations = 1;
-            behavior.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(DogAgent.ActionSize(controlMode, enableRailYards));
+            behavior.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(DogAgent.ActionSize(controlMode));
             behavior.BehaviorType = setup.heuristicOnly ? BehaviorType.HeuristicOnly : BehaviorType.Default;
 
             var agent = go.AddComponent<DogAgent>();
@@ -385,13 +384,15 @@ namespace DogTag
                     $"<color=#ff5a5a><b>IT:</b></color> {it.name}{(it.FrozenTime > 0f ? "  (counting...)" : "")}\n" +
                     $"Tags  {dogs[0].name} <b>{arena.Score[0]}</b> : <b>{arena.Score[1]}</b> {dogs[1].name}\n" +
                     $"{dogs[0].name}: {ControllerName(dogs[0])}   {dogs[1].name}: {ControllerName(dogs[1])}";
-                if (enableRailYards)
+                if (arena.RailYardsActive)
                     text += "\n<size=12>Hold E (Biscuit) or Right Ctrl (Pepper) to bite a minecart handle</size>";
                 var width = Mathf.Min(470f, Screen.width / scale - 24f);
                 if (width <= 0f) return;
                 var headerHeight = m_HudStyle.CalcHeight(new GUIContent(text), width);
                 var hasStamina = controlMode == ControlMode.Steering;
-                GUI.Box(new Rect(12f, 12f, width, headerHeight + (hasStamina ? 166f : 0f)), text, m_HudStyle);
+                var columns = width - 20f >= 444f ? 6 : width - 20f >= 222f ? 3 : 1;
+                var toolbarHeight = 26f * Mathf.CeilToInt((float)s_TestNames.Length / columns);
+                GUI.Box(new Rect(12f, 12f, width, headerHeight + (hasStamina ? 140f + toolbarHeight : 0f)), text, m_HudStyle);
                 if (hasStamina)
                 {
                     for (var i = 0; i < 2; i++)
@@ -404,10 +405,10 @@ namespace DogTag
                     var connected = Academy.IsInitialized && Academy.Instance.IsCommunicatorOn;
                     GUI.enabled = enabled && !connected;
                     var selected = (int)arena.CurrentTestEnvironment - 1;
-                    var next = GUI.Toolbar(new Rect(22f, toolbarY, width - 20f, 26f), selected, s_TestNames);
+                    var next = GUI.SelectionGrid(new Rect(22f, toolbarY, width - 20f, toolbarHeight), selected, s_TestNames, columns);
                     if (next >= 0 && next != selected) SelectTestEnvironment((TestEnvironment)(next + 1));
                     GUI.enabled = enabled && !connected && arena.CurrentTestEnvironment != TestEnvironment.Custom;
-                    if (GUI.Button(new Rect(22f, toolbarY + 30f, width - 20f, 24f),
+                    if (GUI.Button(new Rect(22f, toolbarY + toolbarHeight + 4f, width - 20f, 24f),
                         new GUIContent("Replay Case", "Restart this layout and starting state.")))
                         m_RestartTestRequested = true;
                     GUI.enabled = enabled;

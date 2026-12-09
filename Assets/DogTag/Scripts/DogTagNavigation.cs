@@ -68,7 +68,8 @@ namespace DogTag
             NavMeshBuilder.CollectSources(arena.transform, Physics.DefaultRaycastLayers,
                 NavMeshCollectGeometry.PhysicsColliders, 0, new List<NavMeshBuildMarkup>(), sources);
             sources.RemoveAll(source => source.component is Collider collider &&
-                (collider.attachedRigidbody != null || collider.isTrigger));
+                (!collider.enabled || !collider.gameObject.activeInHierarchy ||
+                    collider.attachedRigidbody != null || collider.isTrigger));
             arena.Terrain.AddMudNavigationAreas(sources, MudArea);
             var settings = NavMesh.GetSettingsByIndex(0);
             settings.agentRadius = BodyClearance + 0.05f;

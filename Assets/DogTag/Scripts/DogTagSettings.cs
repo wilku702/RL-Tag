@@ -1,6 +1,7 @@
 using System;
 using Unity.MLAgents;
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace DogTag
 {
@@ -10,7 +11,9 @@ namespace DogTag
         Empty,
         Obstacles,
         Mud,
-        Platform
+        Platform,
+        Gate,
+        RailYards
     }
 
     public enum TestChaser
@@ -23,12 +26,12 @@ namespace DogTag
     /// sets the size of the observation and action vectors.</summary>
     public enum ControlMode
     {
-        /// <summary>3 actions: move, turn, sprint. A planar rigidbody moves the dog and the legs
+        /// <summary>4 actions: move, turn, sprint, bite. A planar rigidbody moves the dog and the legs
         /// are animated procedurally.</summary>
         Steering,
 
-        /// <summary>21 actions: target angles and strengths for the 12 leg joint axes, plus a
-        /// yaw assist torque. The dog is an articulated ragdoll and has to learn to walk.</summary>
+        /// <summary>22 actions: joint targets and strengths, yaw assist and bite.
+        /// The dog is an articulated ragdoll and has to learn to walk.</summary>
         Joints
     }
 
@@ -77,8 +80,10 @@ namespace DogTag
         public int obstacleCount = 8;
 
         [Header("Terrain (steering mode)")]
-        [Tooltip("[andrew_layout] Custom only: side bridge, four mud patches and a pushable interior gate.")]
-        public bool andrewLayout;
+        [InspectorName("Gate Layout")]
+        [FormerlySerializedAs("andrewLayout")]
+        [Tooltip("[gate_layout] Custom only: side bridge, four mud patches and a pushable interior gate. No rail yards.")]
+        public bool gateLayout;
 
         [Tooltip("[mud_enabled] Two fixed mud patches slow both dogs equally.")]
         public bool mudEnabled = true;
@@ -143,10 +148,11 @@ namespace DogTag
         {
             var r = (TagRules)MemberwiseClone();
             if (environment == TestEnvironment.Custom) return r;
-            r.andrewLayout = false;
+            r.gateLayout = environment == TestEnvironment.Gate || environment == TestEnvironment.RailYards;
             r.obstacleCount = environment == TestEnvironment.Empty ? 0 : Mathf.Clamp(obstacles, 0, TagArena.MaxObstacles);
-            r.mudEnabled = environment == TestEnvironment.Mud || environment == TestEnvironment.Platform;
-            r.platformEnabled = environment == TestEnvironment.Platform;
+            r.mudEnabled = environment == TestEnvironment.Mud || environment == TestEnvironment.Platform ||
+                environment == TestEnvironment.Gate;
+            r.platformEnabled = environment == TestEnvironment.Platform || r.gateLayout;
             return r;
         }
 
@@ -158,7 +164,8 @@ namespace DogTag
                 return r;
             }
             r.arenaSize = Mathf.Clamp(p.GetWithDefault("arena_size", arenaSize), 8f, 50f);
-            r.andrewLayout = p.GetWithDefault("andrew_layout", andrewLayout ? 1f : 0f) > 0.5f;
+            r.gateLayout = p.GetWithDefault("gate_layout",
+                p.GetWithDefault("andrew_layout", gateLayout ? 1f : 0f)) > 0.5f;
             r.obstacleCount = Mathf.Clamp(Mathf.RoundToInt(p.GetWithDefault("num_obstacles", obstacleCount)), 0, TagArena.MaxObstacles);
             r.mudEnabled = p.GetWithDefault("mud_enabled", mudEnabled ? 1f : 0f) > 0.5f;
             r.mudSpeedMultiplier = Mathf.Clamp(p.GetWithDefault("mud_speed_multiplier", mudSpeedMultiplier), 0.2f, 1f);

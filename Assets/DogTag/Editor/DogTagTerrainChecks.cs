@@ -128,7 +128,7 @@ namespace DogTag.EditorTools
                 body.ConfigureTerrainMovement(false);
                 Require(!body.Torso.useGravity &&
                     (body.Torso.constraints & RigidbodyConstraints.FreezePositionY) != 0, "Flat movement restored");
-                Require(DogAgent.SharedObservationSize == 37 && DogAgent.SteeringActionSize == 3,
+                Require(DogAgent.SharedObservationSize == 38 && DogAgent.SteeringActionSize == 4,
                     "Existing interface dimensions unchanged");
                 foreach (var size in new[] { 8f, 20f, 50f })
                 {
@@ -220,7 +220,7 @@ namespace DogTag.EditorTools
 
         static float DriveScripted(DogAgent agent, int steps, Vector3 target)
         {
-            var actions = new ActionBuffers(new ActionSegment<float>(new float[3]), ActionSegment<int>.Empty);
+            var actions = new ActionBuffers(new ActionSegment<float>(new float[DogAgent.SteeringActionSize]), ActionSegment<int>.Empty);
             var nearest = float.PositiveInfinity;
             for (var step = 0; step < steps; step++)
             {
@@ -247,7 +247,7 @@ namespace DogTag.EditorTools
             {
                 arena.Dogs[i].ResetState(i == 0);
                 arena.Dogs[i].heuristic = HeuristicMode.Scripted;
-                actions[i] = new ActionBuffers(new ActionSegment<float>(new float[3]), ActionSegment<int>.Empty);
+                actions[i] = new ActionBuffers(new ActionSegment<float>(new float[DogAgent.SteeringActionSize]), ActionSegment<int>.Empty);
             }
             Physics.SyncTransforms();
             for (var step = 0; step < 1500; step++)
@@ -332,7 +332,7 @@ namespace DogTag.EditorTools
             arena.Dogs[0].ResetState(true);
             arena.Dogs[0].heuristic = HeuristicMode.Scripted;
             Physics.SyncTransforms();
-            var actions = new ActionBuffers(new ActionSegment<float>(new float[3]), ActionSegment<int>.Empty);
+            var actions = new ActionBuffers(new ActionSegment<float>(new float[DogAgent.SteeringActionSize]), ActionSegment<int>.Empty);
             var landed = false;
             var maximumZ = 0f;
             for (var step = 0; step < 400; step++)
@@ -392,7 +392,7 @@ namespace DogTag.EditorTools
             drop.active = true;
             drop.destination = route.end;
             drop.elapsed = 0.5f;
-            var actions = new ActionBuffers(new ActionSegment<float>(new float[3]), ActionSegment<int>.Empty);
+            var actions = new ActionBuffers(new ActionSegment<float>(new float[DogAgent.SteeringActionSize]), ActionSegment<int>.Empty);
             Physics.SyncTransforms();
             runner.Heuristic(actions);
             Debug.Log($"Landing handoff: move={actions.ContinuousActions[0]}, turn={actions.ContinuousActions[1]}");
@@ -465,7 +465,7 @@ namespace DogTag.EditorTools
         static void CheckRampCorners(TagArena arena, DogBody[] bodies)
         {
             var runner = arena.Dogs[0];
-            var actions = new ActionBuffers(new ActionSegment<float>(new float[3]), ActionSegment<int>.Empty);
+            var actions = new ActionBuffers(new ActionSegment<float>(new float[DogAgent.SteeringActionSize]), ActionSegment<int>.Empty);
             bodies[1].Place(new Vector3(8f, 0f, 8f), 0f);
             for (var side = -1; side <= 1; side += 2)
             {
@@ -521,7 +521,7 @@ namespace DogTag.EditorTools
         static void CheckTransitionMotion(TagArena arena, DogBody[] bodies)
         {
             var runner = arena.Dogs[0];
-            var actions = new ActionBuffers(new ActionSegment<float>(new float[3]), ActionSegment<int>.Empty);
+            var actions = new ActionBuffers(new ActionSegment<float>(new float[DogAgent.SteeringActionSize]), ActionSegment<int>.Empty);
             bodies[1].Place(new Vector3(8f, 0f, 8f), 0f);
             var overshootPosition = new Vector3(3f, DogBody.StandHeight, 6f);
             var overshootGoal = new Vector3(0f, DogBody.StandHeight, 6.5f);
@@ -650,7 +650,7 @@ namespace DogTag.EditorTools
 
         static void CheckSprintDistance(TagArena arena, DogBody[] bodies)
         {
-            var actions = new ActionBuffers(new ActionSegment<float>(new float[3]), ActionSegment<int>.Empty);
+            var actions = new ActionBuffers(new ActionSegment<float>(new float[DogAgent.SteeringActionSize]), ActionSegment<int>.Empty);
             for (var index = 0; index < 2; index++)
             {
                 var agent = arena.Dogs[index];

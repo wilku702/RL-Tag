@@ -27,9 +27,9 @@ obstacles block tags. Distance shaping remains the existing horizontal distance 
 
 ## Algorithm Handoff
 
-- Default: 37 steering observations and 3 continuous actions; no Python files changed.
+- All maps: 38 steering observations and 4 continuous actions, including bite.
 - Obstacle rays and opponent visibility now originate at the current body elevation.
-- Optional Include Terrain Observations adds seven steering values (44 total), including
+- Optional Include Terrain Observations adds seven steering values (45 total), including
   mud, elevation and vertical velocity; see TerrainObservations.md for the complete contract.
   Leave it OFF with current Python code. Slope and grounded state are not explicitly reported.
   Agree on the contract with the algorithm team before changing Python/model inputs.

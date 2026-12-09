@@ -7,10 +7,10 @@ namespace DogTag
     /// <summary>Fixed, symmetric terrain. Dimensions shrink with small arenas to keep routes open.</summary>
     public class DogTagTerrain : MonoBehaviour
     {
-        public float PlatformHeight => (m_AndrewLayout ? 1.1f : 1.2f) * m_Scale;
-        public float PlatformWidth => (m_AndrewLayout ? 2.2f : 3.5f) * m_Scale;
-        public float DeckLength => (m_AndrewLayout ? 1.1f : 3f) * m_Scale;
-        public float RampLength => (m_AndrewLayout ? 2.6f : 3.5f) * m_Scale;
+        public float PlatformHeight => (m_GateLayout ? 1.1f : 1.2f) * m_Scale;
+        public float PlatformWidth => (m_GateLayout ? 2.2f : 3.5f) * m_Scale;
+        public float DeckLength => (m_GateLayout ? 1.1f : 3f) * m_Scale;
+        public float RampLength => (m_GateLayout ? 2.6f : 3.5f) * m_Scale;
         public float PlatformHalfLength => DeckLength * 0.5f + RampLength;
         public Vector3 PlatformCenter => m_Platform.position;
         public Collider[] GroundSurfaces => m_Platform.GetComponentsInChildren<Collider>(true);
@@ -18,15 +18,15 @@ namespace DogTag
         float m_Scale;
         bool m_MudEnabled;
         bool m_PlatformEnabled;
-        bool m_AndrewLayout;
+        bool m_GateLayout;
         Transform m_Mud;
         Transform m_Platform;
         static Mesh s_RampMesh;
 
-        public void Configure(float size, bool mud, bool platform, bool andrewLayout = false, bool centerPlatform = false)
+        public void Configure(float size, bool mud, bool platform, bool gateLayout = false, bool centerPlatform = false)
         {
             m_Scale = Mathf.Min(1f, size / 20f);
-            m_AndrewLayout = andrewLayout;
+            m_GateLayout = gateLayout;
             if (m_Mud == null)
             {
                 Build();
@@ -35,10 +35,10 @@ namespace DogTag
             m_PlatformEnabled = platform;
             m_Mud.gameObject.SetActive(mud);
             m_Platform.gameObject.SetActive(platform);
-            m_Platform.localPosition = new Vector3(andrewLayout && !centerPlatform ? -size * 0.375f : 0f, 0f, 0f);
+            m_Platform.localPosition = new Vector3(gateLayout && !centerPlatform ? -size * 0.375f : 0f, 0f, 0f);
             m_Platform.localScale = new Vector3(PlatformWidth / 3.5f, PlatformHeight / 1.2f,
                 PlatformHalfLength / 5f);
-            // The short Andrew deck and ramps share the same solid wedge mesh, but need
+            // The short gate-layout deck and ramps share the same solid wedge mesh, but need
             // independent longitudinal scales to retain their original dimensions.
             var deck = m_Platform.Find("Solid Deck");
             var deckRatio = DeckLength / (3f * m_Platform.localScale.z);
@@ -59,12 +59,12 @@ namespace DogTag
             for (var i = 0; i < m_Mud.childCount; i++)
             {
                 var patch = m_Mud.GetChild(i);
-                patch.gameObject.SetActive(andrewLayout || i < 2);
-                patch.localPosition = andrewLayout
+                patch.gameObject.SetActive(gateLayout || i < 2);
+                patch.localPosition = gateLayout
                     ? new Vector3((i % 2 == 0 ? -1f : 1f) * size * 0.24f, 0.006f,
                         (i == 0 || i == 3 ? -1f : 1f) * size * 0.19f)
                     : new Vector3((i == 0 ? -1f : 1f) * size * 0.29f, 0.006f, 0f);
-                patch.localScale = andrewLayout ? new Vector3(size * 0.2f, 0.01f, size * 0.2f) :
+                patch.localScale = gateLayout ? new Vector3(size * 0.2f, 0.01f, size * 0.2f) :
                     new Vector3(size * 0.18f, 0.01f, size * 0.24f);
             }
         }

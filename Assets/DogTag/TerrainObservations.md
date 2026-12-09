@@ -14,22 +14,27 @@ change existing sensors. Restart Play or rebuild/relaunch a player to change for
 
 | Format | Observation count | Continuous actions |
 | --- | --- | --- |
-| Steering, switch OFF | 37 | 3: move, turn, sprint |
-| Steering, switch ON | 44 | The same 3 actions |
-| Joints, either setting | 72 | Existing 21 joint actions |
+| Steering, switch OFF | 38 | 4: move, turn, sprint, bite |
+| Steering, switch ON | 45 | The same 4 actions |
+| Joints, either setting | 73 | 21 joint actions, then bite |
 
-Indices below are zero-based. The first 37 steering values retain their existing order
+Every map includes `biting_crate` at index 37 and a final `bite` action. There is no
+capability switch. Only Rail Yards shows carts and tracks; elsewhere bite is a no-op and
+`biting_crate` is zero. Profile switching never changes the action/observation contract.
+Existing Python code matches the base format; extended terrain sensing remains opt-in.
+
+Indices below are zero-based. The first 38 steering values retain their existing order
 and meaning. Seven additional scalar float observations are appended:
 
 | Index | Proposed Python name | Definition | Range |
 | --- | --- | --- | --- |
-| 37 | on_mud | Same predicate used for the current mud slowdown zone | 0 or 1 |
-| 38 | elevation | (Own torso Y - standing torso height - arena floor Y) / arena side length | Clipped to [-1, 1] |
-| 39 | opponent_relative_elevation | (Opponent torso Y - own torso Y) / arena side length | Clipped to [-1, 1] |
-| 40 | vertical_velocity | Own world Y velocity / 8 metres per second | Clipped to [-1, 1] |
-| 41 | mud_left_front | Distance to mud boundary at -45 degrees / 5 metres | [0, 1] |
-| 42 | mud_front | Distance to mud boundary straight ahead / 5 metres | [0, 1] |
-| 43 | mud_right_front | Distance to mud boundary at +45 degrees / 5 metres | [0, 1] |
+| 38 | on_mud | Same predicate used for the current mud slowdown zone | 0 or 1 |
+| 39 | elevation | (Own torso Y - standing torso height - arena floor Y) / arena side length | Clipped to [-1, 1] |
+| 40 | opponent_relative_elevation | (Opponent torso Y - own torso Y) / arena side length | Clipped to [-1, 1] |
+| 41 | vertical_velocity | Own world Y velocity / 8 metres per second | Clipped to [-1, 1] |
+| 42 | mud_left_front | Distance to mud boundary at -45 degrees / 5 metres | [0, 1] |
+| 43 | mud_front | Distance to mud boundary straight ahead / 5 metres | [0, 1] |
+| 44 | mud_right_front | Distance to mud boundary at +45 degrees / 5 metres | [0, 1] |
 
 Mud directions are relative to the dog's horizontal heading. Zero is inside a patch;
 one is no patch within range (or exactly at the range boundary). A patch four metres
@@ -50,7 +55,7 @@ while rising and negative while falling. No grounded flag or surface slope is ad
 ## Algorithm Team Handoff
 
 Before connecting the current Python code, leave the switch OFF. The existing layout
-and validation expect 37 steering observations and will reject the opt-in 44-value format.
+and validation expect 38 steering observations and will reject the opt-in 45-value format.
 
 When adopting the new format, the algorithm team needs to:
 
@@ -58,8 +63,8 @@ When adopting the new format, the algorithm team needs to:
 2. Add the seven fields to the Python steering layout without shifting Joints indices.
 3. Update environment validation/model input setup and the evaluation control-mode lookup.
 4. Select the matching Unity observation format for Editor and standalone runs alike.
-5. Use a compatible new model or explicitly migrate weights; old 37-input policies do not
-   become 44-input policies automatically.
+5. Train using the selected input format; a 38-input policy does not automatically accept
+   45-input terrain observations.
 
 Neither C# action execution, reward rules, nor Scripted decision-making is changed by
 this switch. Training is still the algorithm team's responsibility.

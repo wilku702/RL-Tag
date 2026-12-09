@@ -27,7 +27,7 @@ namespace DogTag.EditorTools
                 var root = new GameObject("Observation Checks");
                 root.SetActive(false);
                 var env = root.AddComponent<DogTagEnvironment>();
-                Require(!env.includeTerrainObservations, "Default keeps legacy observations");
+                Require(!env.includeTerrainObservations, "Default uses base observations with bite");
                 env.rules.obstacleCount = 0;
                 var arena = new GameObject("Observation Arena").AddComponent<TagArena>();
                 arena.BuildPreview(env);
@@ -46,43 +46,43 @@ namespace DogTag.EditorTools
                 extended.ResetState(true);
                 Require(!legacy.UsesTerrainObservations && extended.UsesTerrainObservations,
                     "Each dog captures its format at creation");
-                Require(legacy.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 37 &&
-                    extended.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 44,
+                Require(legacy.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 38 &&
+                    extended.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 45,
                     "Behavior declarations match legacy and terrain sizes");
                 legacy.Body.Place(new Vector3(-5.8f, 0f, 0f), 0f);
                 extended.Body.Place(Vector3.zero, 90f);
                 Physics.SyncTransforms();
 
                 var oldValues = Capture(legacy);
-                Require(oldValues.Length == 37, "Legacy sends exactly 37 values");
+                Require(oldValues.Length == 38 && oldValues[37] == 0f, "Base sends 38 values including inactive bite");
                 legacy.ConfigureTerrainObservations(true);
                 var newValues = Capture(legacy);
-                Debug.Log($"Mud observation pose={legacy.Body.Position}, onMud={newValues[37]}, " +
-                    $"distances={newValues[41]},{newValues[42]},{newValues[43]}");
-                Require(newValues.Length == 44, "Terrain format sends exactly 44 values");
+                Debug.Log($"Mud observation pose={legacy.Body.Position}, onMud={newValues[38]}, " +
+                    $"distances={newValues[42]},{newValues[43]},{newValues[44]}");
+                Require(newValues.Length == 45, "Terrain format sends exactly 45 values");
                 for (var i = 0; i < oldValues.Length; i++)
                     Require(Mathf.Abs(oldValues[i] - newValues[i]) < 1e-6f, "Legacy prefix preserved at index " + i);
-                Require(newValues[37] == 1f && newValues[41] == 0f && newValues[42] == 0f && newValues[43] == 0f,
+                Require(newValues[38] == 1f && newValues[42] == 0f && newValues[43] == 0f && newValues[44] == 0f,
                     "Inside mud reports slowdown and zero map distances");
 
                 var values = Capture(extended);
-                Near(values[37], 0f, "Dry ground reports no mud");
-                Near(values[38], 0f, "Flat-ground elevation is zero");
-                Near(values[42], 0.8f, "Forward mud entry is 4 m, normalized by 5 m");
-                Near(values[41], 1f, "Left diagonal reports no mud in range");
-                Near(values[43], 1f, "Right diagonal reports no mud in range");
+                Near(values[38], 0f, "Dry ground reports no mud");
+                Near(values[39], 0f, "Flat-ground elevation is zero");
+                Near(values[43], 0.8f, "Forward mud entry is 4 m, normalized by 5 m");
+                Near(values[42], 1f, "Left diagonal reports no mud in range");
+                Near(values[44], 1f, "Right diagonal reports no mud in range");
                 extended.Body.Place(new Vector3(0f, arena.Terrain.PlatformHeight, 0f), 90f);
                 extended.Body.Torso.linearVelocity = Vector3.up * 4f;
                 values = Capture(extended);
-                Near(values[38], 0.06f, "Own deck elevation is 1.2 / 20");
-                Near(values[39], -0.06f, "Lower opponent has negative relative elevation");
-                Near(values[40], 0.5f, "Upward velocity is normalized by 8 m/s");
-                Near(values[42], 0.8f, "Ground map query also works from deck elevation");
+                Near(values[39], 0.06f, "Own deck elevation is 1.2 / 20");
+                Near(values[40], -0.06f, "Lower opponent has negative relative elevation");
+                Near(values[41], 0.5f, "Upward velocity is normalized by 8 m/s");
+                Near(values[43], 0.8f, "Ground map query also works from deck elevation");
                 extended.Body.Torso.linearVelocity = Vector3.down * 4f;
-                Near(Capture(extended)[40], -0.5f, "Falling velocity is negative");
+                Near(Capture(extended)[41], -0.5f, "Falling velocity is negative");
                 extended.Body.Place(Vector3.zero, 90f);
                 legacy.Body.Place(new Vector3(0f, arena.Terrain.PlatformHeight, 0f), 0f);
-                Near(Capture(extended)[39], 0.06f, "Higher opponent has positive relative elevation");
+                Near(Capture(extended)[40], 0.06f, "Higher opponent has positive relative elevation");
 
                 Near(arena.Terrain.DistanceToMud(Vector3.zero, Vector3.left, 5f), 4f, "Left mud query is symmetric");
                 Near(arena.Terrain.DistanceToMud(new Vector3(-5.8f, 0f, -5f), Vector3.forward, 5f), 2.6f,
@@ -91,7 +91,7 @@ namespace DogTag.EditorTools
                 Near(arena.Terrain.DistanceToMud(Vector3.zero, Vector3.zero, 5f), 5f, "Zero direction is finite");
                 arena.Terrain.Configure(20f, false, true);
                 values = Capture(extended);
-                Require(values[37] == 0f && values[41] == 1f && values[42] == 1f && values[43] == 1f,
+                Require(values[38] == 0f && values[42] == 1f && values[43] == 1f && values[44] == 1f,
                     "Disabled mud reports no patch");
                 arena.Terrain.Configure(8f, true, true);
                 Near(arena.Terrain.DistanceToMud(Vector3.zero, Vector3.right, 5f), 1.6f,
@@ -101,15 +101,36 @@ namespace DogTag.EditorTools
                 Near(arena.Terrain.DistanceToMud(arena.Center, Vector3.right, 5f), 4f,
                     "Mud query follows translated arena");
                 env.includeTerrainObservations = false;
-                Require(extended.UsesTerrainObservations && Capture(extended).Length == 44,
+                Require(extended.UsesTerrainObservations && Capture(extended).Length == 45,
                     "Inspector changes do not alter an existing dog's schema");
                 legacy.ConfigureTerrainObservations(false);
-                Require(Capture(legacy).Length == 37 &&
-                    legacy.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 37,
+                Require(Capture(legacy).Length == 38 &&
+                    legacy.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 38,
                     "Explicit pre-enable configuration restores legacy format");
-                Require(DogAgent.ObservationSize(ControlMode.Joints, true) == 72,
-                    "Joints format remains 72 values");
-                Require(DogAgent.SteeringActionSize == 3, "Action interface is unchanged");
+                Require(DogAgent.ObservationSize(ControlMode.Joints, true) == 73,
+                    "Joints format includes bite in 73 values");
+                Require(DogAgent.SteeringActionSize == 4, "All maps expose four steering actions");
+                env.controlMode = ControlMode.Joints;
+                var jointsArena = new GameObject("Joints Bite Contract").AddComponent<TagArena>();
+                jointsArena.BuildPreview(env);
+                foreach (var model in jointsArena.GetComponentsInChildren<DogBody>())
+                    model.gameObject.SetActive(false);
+                for (var i = 0; i < 2; i++)
+                    jointsArena.Dogs[i] = env.CreateDog(jointsArena, i, jointsArena.GroundCollider);
+                var joints = jointsArena.Dogs[0];
+                var jointBehavior = joints.GetComponent<BehaviorParameters>();
+                Require(Capture(joints).Length == 73 &&
+                    jointBehavior.BrainParameters.VectorObservationSize == 73 &&
+                    jointBehavior.BrainParameters.ActionSpec.NumContinuousActions == 22,
+                    "Actual Joints sensor and behavior expose 73 observations and 22 actions");
+                var jointActions = new float[22];
+                jointActions[21] = 1f;
+                joints.OnActionReceived(new Unity.MLAgents.Actuators.ActionBuffers(
+                    new Unity.MLAgents.Actuators.ActionSegment<float>(jointActions),
+                    Unity.MLAgents.Actuators.ActionSegment<int>.Empty));
+                Require(!joints.Body.IsBiting && Capture(joints)[37] == 0f,
+                    "Joints bite without a target is a no-op");
+                UnityEngine.Object.DestroyImmediate(jointsArena.gameObject);
                 Debug.Log("OBSERVATION_CHECKS_PASSED");
             }
             finally
@@ -119,7 +140,7 @@ namespace DogTag.EditorTools
             }
         }
 
-        static float[] Capture(DogAgent agent)
+        internal static float[] Capture(DogAgent agent)
         {
             var sensor = new VectorSensor(DogAgent.ObservationSize(agent.Body.Mode, agent.UsesTerrainObservations));
             agent.CollectObservations(sensor);

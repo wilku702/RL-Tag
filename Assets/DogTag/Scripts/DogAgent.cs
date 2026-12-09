@@ -31,44 +31,45 @@ namespace DogTag
     ///  20    line of sight to opponent (1 = clear)
     ///  21-36 16 rays at 22.5° steps clockwise from straight ahead: distance to the nearest wall
     ///        or obstacle / (1.5 × arena size)
+    ///  37    successfully gripping a minecart (0 or 1; 0 without a grippable object)
     /// Joints mode adds:
-    ///  37-39 gravity direction in torso space
-    ///  40-42 torso angular velocity in torso space / 10 rad/s
-    ///  43    torso height above the floor / standing height
-    ///  44-55 per leg (FL, FR, RL, RR): hip pitch, hip roll, knee pitch / 90°
-    ///  56-63 per leg: upper and lower joint strength (0..1)
-    ///  64-71 per leg: upper and lower segment touching the floor
-    /// Steering with terrain observations enabled appends (legacy indices stay unchanged):
-    ///  37    standing on mud (0 or 1)
-    ///  38    own foot elevation above arena floor / arena size
-    ///  39    opponent torso height minus own torso height / arena size
-    ///  40    own vertical velocity / 8 m/s
-    ///  41-43 ground-map distance to mud at -45, 0, +45 degrees / 5 m (1 = no hit in range)
+    ///  38-40 gravity direction in torso space
+    ///  41-43 torso angular velocity in torso space / 10 rad/s
+    ///  44    torso height above the floor / standing height
+    ///  45-56 per leg (FL, FR, RL, RR): hip pitch, hip roll, knee pitch / 90 degrees
+    ///  57-64 per leg: upper and lower joint strength (0..1)
+    ///  65-72 per leg: upper and lower segment touching the floor
+    /// Steering with terrain observations enabled appends:
+    ///  38    standing on mud (0 or 1)
+    ///  39    own foot elevation above arena floor / arena size
+    ///  40    opponent torso height minus own torso height / arena size
+    ///  41    own vertical velocity / 8 m/s
+    ///  42-44 ground-map distance to mud at -45, 0, +45 degrees / 5 m (1 = no hit in range)
     /// </code>
     /// Actions (continuous, [-1, 1]):
     /// <code>
-    /// Steering: 0 move (back / forward), 1 turn (left / right), 2 sprint (&gt; 0 sprints)
-    /// Joints:   see <see cref="DogBody.ActuateJoints"/> (21 values)
+    /// Steering: 0 move, 1 turn, 2 sprint (&gt; 0), 3 bite (&gt; 0.5)
+    /// Joints:   see <see cref="DogBody.ActuateJoints"/> (21 values), then bite
     /// </code>
     /// </summary>
     public class DogAgent : Agent
     {
         public const int RayCount = 16;
-        public const int SharedObservationSize = 21 + RayCount;
+        public const int SharedObservationSize = 22 + RayCount;
         public const int JointObservationSize = 3 + 3 + 1 + DogBody.JointAxisCount + DogBody.SegmentCount * 2;
-        public const int SteeringActionSize = 3;
+        public const int SteeringActionSize = 4;
         public const int TerrainObservationSize = 7;
         public const float MudObservationRange = 5f;
         const float k_SpeedScale = 1f / 8f;
         const float k_RayHeight = 0.5f;
 
-        public static int ObservationSize(ControlMode mode, bool terrainObservations = false, bool railYards = false) =>
-            SharedObservationSize + (railYards ? 1 : 0) + (mode == ControlMode.Steering
+        public static int ObservationSize(ControlMode mode, bool terrainObservations = false) =>
+            SharedObservationSize + (mode == ControlMode.Steering
                 ? (terrainObservations ? TerrainObservationSize : 0)
                 : JointObservationSize);
 
-        public static int ActionSize(ControlMode mode, bool railYards = false) =>
-            (mode == ControlMode.Steering ? SteeringActionSize : DogBody.JointActionSize) + (railYards ? 1 : 0);
+        public static int ActionSize(ControlMode mode) =>
+            mode == ControlMode.Steering ? SteeringActionSize : DogBody.JointActionSize + 1;
 
         public TagArena Arena;
         public int Index;
@@ -95,8 +96,7 @@ namespace DogTag
             UsesTerrainObservations = enabled && Body.Mode == ControlMode.Steering;
             var behavior = GetComponent<Unity.MLAgents.Policies.BehaviorParameters>();
             if (behavior != null)
-                behavior.BrainParameters.VectorObservationSize = ObservationSize(Body.Mode, UsesTerrainObservations,
-                    Arena != null && Arena.HasRailYards);
+                behavior.BrainParameters.VectorObservationSize = ObservationSize(Body.Mode, UsesTerrainObservations);
         }
 
         readonly float[] m_JointActions = new float[DogBody.JointActionSize];
@@ -117,6 +117,7 @@ namespace DogTag
             SetIt(isIt, 0f);
             Stamina = 1f;
             Sprinting = false;
+            Body.SetBite(false);
             m_GaitPhase = 0f;
             m_EscapeCountdown = 0f;
             m_HasEscapeTarget = false;
@@ -189,8 +190,7 @@ namespace DogTag
             {
                 sensor.AddObservation(m_Rays[i] / rayLength);
             }
-            if (Arena.HasRailYards)
-                sensor.AddObservation(Body.IsBiting ? 1f : 0f);
+            sensor.AddObservation(Body.IsBiting ? 1f : 0f);
 
             if (Body.Mode == ControlMode.Joints)
             {
@@ -273,8 +273,7 @@ namespace DogTag
             var a = actions.ContinuousActions;
             var dt = Time.fixedDeltaTime;
             var frozen = FrozenTime > 0f;
-            if (Arena.HasRailYards)
-                Arena.SetCrateBite(Body, !frozen && a[a.Length - 1] > .5f);
+            Arena.SetCrateBite(Body, !frozen && a[a.Length - 1] > .5f);
             if (Body.Mode == ControlMode.Steering)
             {
                 var move = frozen ? 0f : Mathf.Clamp(a[0], -1f, 1f);
@@ -331,8 +330,7 @@ namespace DogTag
             {
                 Trot(a, move, turn);
             }
-            if (Arena.HasRailYards)
-                a[a.Length - 1] = bite ? 1f : 0f;
+            a[a.Length - 1] = bite ? 1f : 0f;
         }
 
         void ReadKeyboard(ref float move, ref float turn, ref bool sprint, ref bool bite)
