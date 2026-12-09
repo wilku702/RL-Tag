@@ -6,8 +6,8 @@ namespace DogTag
     /// <summary>
     /// Builds a cartoon dog out of primitives and moves it in one of two ways:
     /// <list type="bullet">
-    /// <item><b>Steering</b>: the torso is a rigidbody that slides on the floor plane (no gravity,
-    /// no tipping) and the legs are animated with a trot cycle that follows its speed.</item>
+    /// <item><b>Steering</b>: an upright rigidbody, with gravity and ground support when platforms
+    /// are enabled. The legs are animated with a trot cycle that follows its speed.</item>
     /// <item><b>Joints</b>: torso, upper legs and lower legs are separate rigidbodies connected by
     /// ConfigurableJoints. Each hip has a pitch and a roll axis and each knee a pitch axis; the
     /// policy sets their target angles and strengths, Puppo/Huggy style.</item>
@@ -99,6 +99,9 @@ namespace DogTag
         float m_TailPhase;
         float m_SmoothedSpeed;
         float m_Floor;
+        SphereCollider m_TerrainFoot;
+        bool m_TerrainMovement;
+        readonly RaycastHit[] m_GroundHits = new RaycastHit[16];
 
         static readonly Color k_Dark = new Color(0.08f, 0.06f, 0.06f);
         static readonly Color k_Tongue = new Color(0.95f, 0.45f, 0.52f);
@@ -135,7 +138,7 @@ namespace DogTag
             }
         }
 
-        public void Build(ControlMode mode, DogSetup look, Collider[] ground, float floorHeight)
+        public void Build(ControlMode mode, DogSetup look, Collider floor, float floorHeight)
         {
             Mode = mode;
             m_PointyEars = look.pointyEars;
@@ -146,7 +149,7 @@ namespace DogTag
             Torso = torsoGo.AddComponent<Rigidbody>();
             Torso.interpolation = RigidbodyInterpolation.Interpolate;
             TorsoContact = torsoGo.AddComponent<GroundContact>();
-            TorsoContact.Surfaces = ground;
+            TorsoContact.Floor = floor;
 
             BuildBodyVisuals(torsoGo.transform, look);
             Legs = new[]
@@ -183,6 +186,7 @@ namespace DogTag
                 Torso.angularDamping = 0f;
                 Torso.constraints = RigidbodyConstraints.FreezePositionY |
                     RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
+                AlignSteeringInertia();
                 m_Bodies = new[] { Torso };
             }
             else
@@ -191,7 +195,7 @@ namespace DogTag
                 body.size = new Vector3(0.34f, 0.3f, 0.8f);
                 Torso.mass = 4.5f;
                 ConfigureJointBody(Torso);
-                BuildJointRig(ground);
+                BuildJointRig(floor);
             }
 
             // Rest pose relative to the torso, for exact resets.
@@ -293,7 +297,7 @@ namespace DogTag
             return leg;
         }
 
-        void BuildJointRig(Collider[] ground)
+        void BuildJointRig(Collider floor)
         {
             var paw = new PhysicsMaterial("DogPaw")
             {
@@ -313,7 +317,7 @@ namespace DogTag
                 thigh.height = UpperLegLength + 0.11f;
                 thigh.center = new Vector3(0f, -UpperLegLength * 0.5f, 0f);
                 leg.upperContact = leg.upper.gameObject.AddComponent<GroundContact>();
-                leg.upperContact.Surfaces = ground;
+                leg.upperContact.Floor = floor;
                 leg.hip = MakeJoint(leg.upper.gameObject, Torso, leg.hipLow, leg.hipHigh, leg.hipRoll);
 
                 leg.lowerBody = leg.lower.gameObject.AddComponent<Rigidbody>();
@@ -328,7 +332,7 @@ namespace DogTag
                 pawCollider.center = new Vector3(0f, -LowerLegLength, 0f);
                 pawCollider.sharedMaterial = paw;
                 leg.lowerContact = leg.lower.gameObject.AddComponent<GroundContact>();
-                leg.lowerContact.Surfaces = ground;
+                leg.lowerContact.Floor = floor;
                 leg.knee = MakeJoint(leg.lower.gameObject, leg.upperBody, leg.kneeLow, leg.kneeHigh, 0f);
 
                 bodies.Add(leg.upperBody);
@@ -385,7 +389,6 @@ namespace DogTag
         /// <paramref name="yaw"/> degrees, at rest.</summary>
         public void Place(Vector3 floorPoint, float yaw)
         {
-            m_Floor = floorPoint.y;
             var rotation = Quaternion.Euler(0f, yaw, 0f);
             var position = floorPoint + Vector3.up * (StandHeight + (Mode == ControlMode.Joints ? 0.02f : 0f));
             for (var i = 0; i < m_Bodies.Length; i++)
@@ -421,30 +424,86 @@ namespace DogTag
             m_SmoothedSpeed = 0f;
         }
 
-        public void FollowGround(float surfaceHeight)
+        public void SetGroundSurfaces(Collider[] surfaces)
         {
-            if (Mode == ControlMode.Steering && m_Floor != surfaceHeight)
-            {
-                // A ramp rises gradually underfoot. Its elevated sides are not steps.
-                if (surfaceHeight - m_Floor > 0.16f)
-                {
-                    return;
-                }
-                var position = Torso.position;
-                position.y = surfaceHeight + StandHeight;
-                Torso.position = position;
-            }
-            m_Floor = surfaceHeight;
+            foreach (var contact in GetComponentsInChildren<GroundContact>(true))
+                contact.Surfaces = surfaces;
         }
 
-        /// <summary>Steering mode, once per physics step. <paramref name="move"/> and
-        /// <paramref name="turn"/> are in [-1, 1].</summary>
+        public void ApplyMudDrag(float deltaTime)
+        {
+            var damping = 1f - Mathf.Exp(-4f * deltaTime);
+            foreach (var body in m_Bodies)
+            {
+                var velocity = body.linearVelocity;
+                velocity.y = 0f;
+                body.AddForce(-velocity * damping, ForceMode.VelocityChange);
+            }
+        }
+
+        /// <summary>Use ground support for ramps, or retain the original flat movement.</summary>
+        public void ConfigureTerrainMovement(bool enabled)
+        {
+            if (Mode != ControlMode.Steering)
+            {
+                return;
+            }
+            m_TerrainMovement = enabled;
+            Torso.useGravity = enabled;
+            Torso.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ |
+                (enabled ? RigidbodyConstraints.None : RigidbodyConstraints.FreezePositionY);
+            if (enabled && m_TerrainFoot == null)
+            {
+                m_TerrainFoot = Torso.gameObject.AddComponent<SphereCollider>();
+                m_TerrainFoot.radius = 0.16f;
+                m_TerrainFoot.center = new Vector3(0f, -StandHeight + m_TerrainFoot.radius, 0f);
+                m_TerrainFoot.sharedMaterial = Torso.GetComponent<CapsuleCollider>().sharedMaterial;
+            }
+            if (m_TerrainFoot != null)
+            {
+                m_TerrainFoot.enabled = enabled;
+            }
+            AlignSteeringInertia();
+        }
+
+        void AlignSteeringInertia()
+        {
+            // Rotation constraints use inertia space. Asymmetric head/foot colliders otherwise
+            // tilt its free yaw axis, so turning can pitch the whole body into the ground.
+            Torso.ResetInertiaTensor();
+            Torso.inertiaTensorRotation = Quaternion.identity;
+        }
+
+        /// <summary>Steering mode, once per physics step; move and turn are in [-1, 1].</summary>
         public void Steer(float move, float turn, float maxSpeed, float deltaTime)
         {
             var target = move >= 0f ? move * maxSpeed : move * maxSpeed * backwardFactor;
             var velocity = Torso.linearVelocity;
-            velocity.y = 0f;
-            var change = Vector3.ClampMagnitude(HeadingForward * target - velocity, acceleration * deltaTime);
+            var desired = HeadingForward * target;
+            if (m_TerrainMovement)
+            {
+                var count = Physics.RaycastNonAlloc(Position, Vector3.down, m_GroundHits, StandHeight + 0.12f,
+                    Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                var nearest = float.PositiveInfinity;
+                var normal = Vector3.up;
+                for (var i = 0; i < count; i++)
+                {
+                    var hit = m_GroundHits[i];
+                    if (hit.collider.attachedRigidbody == null && hit.normal.y > 0.7f && hit.distance < nearest)
+                    {
+                        nearest = hit.distance;
+                        normal = hit.normal;
+                    }
+                }
+                // Follow gentle slopes while grounded; keep gravity when walking off an edge.
+                desired.y = float.IsPositiveInfinity(nearest) ? velocity.y :
+                    -(normal.x * desired.x + normal.z * desired.z) / normal.y - 0.5f;
+            }
+            else
+            {
+                velocity.y = 0f;
+            }
+            var change = Vector3.ClampMagnitude(desired - velocity, acceleration * deltaTime);
             Torso.AddForce(change, ForceMode.VelocityChange);
             Torso.angularVelocity = new Vector3(0f, turn * turnSpeed * Mathf.Deg2Rad, 0f);
         }
@@ -482,18 +541,6 @@ namespace DogTag
             }
         }
 
-        public void ApplyMudDrag(float deltaTime)
-        {
-            // Slow the whole articulated rig horizontally without damping vertical motion.
-            var damping = 1f - Mathf.Exp(-4f * deltaTime);
-            foreach (var body in m_Bodies)
-            {
-                var velocity = body.linearVelocity;
-                velocity.y = 0f;
-                body.AddForce(-velocity * damping, ForceMode.VelocityChange);
-            }
-        }
-
         /// <summary>Maps [-1, 0, 1] to [low, 0, high], so a zero action holds the rest pose.</summary>
         static float Scale(float a, float low, float high)
         {
@@ -527,7 +574,8 @@ namespace DogTag
         void PlaceRing()
         {
             var p = Torso.transform.position;
-            m_ItRing.position = new Vector3(p.x, m_Floor + 0.006f, p.z);
+            m_ItRing.position = new Vector3(p.x,
+                (m_TerrainMovement ? p.y - StandHeight : m_Floor) + 0.006f, p.z);
         }
 
         void Update()

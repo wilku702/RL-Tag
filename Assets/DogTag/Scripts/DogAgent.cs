@@ -2,6 +2,7 @@ using Unity.MLAgents;
 using Unity.MLAgents.Actuators;
 using Unity.MLAgents.Sensors;
 using UnityEngine;
+using UnityEngine.AI;
 using UnityEngine.InputSystem;
 
 namespace DogTag
@@ -37,6 +38,12 @@ namespace DogTag
     ///  44-55 per leg (FL, FR, RL, RR): hip pitch, hip roll, knee pitch / 90°
     ///  56-63 per leg: upper and lower joint strength (0..1)
     ///  64-71 per leg: upper and lower segment touching the floor
+    /// Steering with terrain observations enabled appends (legacy indices stay unchanged):
+    ///  37    standing on mud (0 or 1)
+    ///  38    own foot elevation above arena floor / arena size
+    ///  39    opponent torso height minus own torso height / arena size
+    ///  40    own vertical velocity / 8 m/s
+    ///  41-43 ground-map distance to mud at -45, 0, +45 degrees / 5 m (1 = no hit in range)
     /// </code>
     /// Actions (continuous, [-1, 1]):
     /// <code>
@@ -50,11 +57,14 @@ namespace DogTag
         public const int SharedObservationSize = 21 + RayCount;
         public const int JointObservationSize = 3 + 3 + 1 + DogBody.JointAxisCount + DogBody.SegmentCount * 2;
         public const int SteeringActionSize = 3;
+        public const int TerrainObservationSize = 7;
+        public const float MudObservationRange = 5f;
         const float k_SpeedScale = 1f / 8f;
         const float k_RayHeight = 0.5f;
 
-        public static int ObservationSize(ControlMode mode) =>
-            mode == ControlMode.Steering ? SharedObservationSize : SharedObservationSize + JointObservationSize;
+        public static int ObservationSize(ControlMode mode, bool terrainObservations = false) =>
+            mode == ControlMode.Steering ? SharedObservationSize + (terrainObservations ? TerrainObservationSize : 0) :
+                SharedObservationSize + JointObservationSize;
 
         public static int ActionSize(ControlMode mode) =>
             mode == ControlMode.Steering ? SteeringActionSize : DogBody.JointActionSize;
@@ -75,6 +85,17 @@ namespace DogTag
         public float Stamina { get; private set; } = 1f;
         public bool Sprinting { get; private set; }
         public DogAgent Opponent => Arena.Dogs[1 - Index];
+        public bool UsesTerrainObservations { get; private set; }
+
+        public void ConfigureTerrainObservations(bool enabled)
+        {
+            if (isActiveAndEnabled)
+                throw new System.InvalidOperationException("Observation format must be configured before enabling the agent.");
+            UsesTerrainObservations = enabled && Body.Mode == ControlMode.Steering;
+            var behavior = GetComponent<Unity.MLAgents.Policies.BehaviorParameters>();
+            if (behavior != null)
+                behavior.BrainParameters.VectorObservationSize = ObservationSize(Body.Mode, UsesTerrainObservations);
+        }
 
         readonly float[] m_JointActions = new float[DogBody.JointActionSize];
         readonly float[] m_Rays = new float[RayCount];
@@ -82,6 +103,12 @@ namespace DogTag
         float m_GaitPhase;
         Vector3 m_AvoidHeading;
         float m_AvoidUntil;
+        NavMeshPath m_ScriptedPath;
+        Vector3 m_EscapeTarget;
+        float m_EscapeCountdown;
+        bool m_HasEscapeTarget;
+        readonly DogTagNavigation.DropTraversal m_DropTraversal = new DogTagNavigation.DropTraversal();
+        readonly DogTagNavigation.RouteProgress m_EscapeRoute = new DogTagNavigation.RouteProgress();
 
         public void ResetState(bool isIt)
         {
@@ -89,10 +116,20 @@ namespace DogTag
             Stamina = 1f;
             Sprinting = false;
             m_GaitPhase = 0f;
+            m_EscapeCountdown = 0f;
+            m_HasEscapeTarget = false;
+            m_EscapeRoute.Reset();
+            m_DropTraversal.Reset();
         }
 
         public void SetIt(bool isIt, float frozenTime)
         {
+            if (IsIt != isIt)
+            {
+                m_EscapeCountdown = 0f;
+                m_HasEscapeTarget = false;
+                m_EscapeRoute.Reset();
+            }
             IsIt = isIt;
             FrozenTime = frozenTime;
             m_AvoidUntil = 0f;
@@ -172,9 +209,22 @@ namespace DogTag
                     sensor.AddObservation(leg.lowerContact.Touching ? 1f : 0f);
                 }
             }
+            else if (UsesTerrainObservations)
+            {
+                sensor.AddObservation(Arena.Terrain.IsMud(Body.Position) ? 1f : 0f);
+                sensor.AddObservation(Mathf.Clamp((Body.Position.y - DogBody.StandHeight - Arena.FloorY) / size, -1f, 1f));
+                sensor.AddObservation(Mathf.Clamp((opponent.Position.y - Body.Position.y) / size, -1f, 1f));
+                sensor.AddObservation(Mathf.Clamp(Body.Velocity.y * k_SpeedScale, -1f, 1f));
+                for (var angle = -45; angle <= 45; angle += 45)
+                {
+                    var direction = Quaternion.Euler(0f, angle, 0f) * forward;
+                    sensor.AddObservation(Arena.Terrain.DistanceToMud(Body.Position, direction, MudObservationRange) /
+                        MudObservationRange);
+                }
+            }
         }
 
-        Vector3 RayOrigin => new Vector3(Body.Position.x, Arena.GroundHeight(Body.Position) + k_RayHeight, Body.Position.z);
+        Vector3 RayOrigin => Body.Position + Vector3.up * (k_RayHeight - DogBody.StandHeight);
 
         Vector3 RayDirection(int i) => Quaternion.Euler(0f, i * 360f / RayCount, 0f) * Body.HeadingForward;
 
@@ -205,11 +255,10 @@ namespace DogTag
             return nearest;
         }
 
-        bool HasLineOfSight()
+        public bool HasLineOfSight()
         {
             var origin = RayOrigin;
-            var target = Opponent.Body.Position;
-            target.y = Arena.GroundHeight(target) + k_RayHeight;
+            var target = Opponent.Body.Position + Vector3.up * (k_RayHeight - DogBody.StandHeight);
             var offset = target - origin;
             var distance = offset.magnitude;
             return distance < 1e-3f || NearestScenery(origin, offset / distance, distance) >= distance;
@@ -233,7 +282,8 @@ namespace DogTag
                 {
                     speed *= Arena.Rules.itSpeedMultiplier;
                 }
-                Body.Steer(move, turn, speed * Arena.GroundSpeedMultiplier(Body.Position), dt);
+                speed *= Arena.MovementMultiplier(Body.Position);
+                Body.Steer(move, turn, speed, dt);
             }
             else
             {
@@ -302,6 +352,7 @@ namespace DogTag
         /// flees while being pushed away from walls and obstacles.</summary>
         void Scripted(ref float move, ref float turn, ref bool sprint)
         {
+            if (Body.Mode == ControlMode.Steering && NavigateScripted(ref move, ref turn, ref sprint)) return;
             var me = Body.Position;
             var other = Opponent.Body.Position;
             var away = me - other;
@@ -315,7 +366,7 @@ namespace DogTag
                 var lead = Mathf.Clamp(distance / Body.sprintSpeed, 0f, 0.8f);
                 var target = other + Opponent.Body.Velocity * lead;
                 desired = target - me;
-                sprint = distance < 6f && Stamina > 0.2f;
+                sprint = Stamina > 0.2f;
             }
             else
             {
@@ -327,7 +378,7 @@ namespace DogTag
                         desired -= RayDirection(i) * ((4f - m_Rays[i]) / 4f * 1.5f);
                     }
                 }
-                sprint = distance < 5f && Stamina > 0.1f;
+                sprint = Stamina > 0.1f;
             }
             desired.y = 0f;
             if (desired.sqrMagnitude < 1e-4f)
@@ -368,6 +419,49 @@ namespace DogTag
             turn = Mathf.Clamp(angle / 60f, -1f, 1f);
             move = Mathf.Clamp01(1f - Mathf.Abs(angle) / 90f);
             sprint &= Mathf.Abs(angle) < 30f;
+        }
+
+        bool NavigateScripted(ref float move, ref float turn, ref bool sprint)
+        {
+            var navigation = Arena.Navigation;
+            if (navigation == null) return false;
+            if (m_ScriptedPath == null) m_ScriptedPath = new NavMeshPath();
+            var me = Body.Position;
+            var other = Opponent.Body.Position;
+            Vector3 target;
+            if (IsIt)
+            {
+                target = other;
+            }
+            else
+            {
+                if (!m_DropTraversal.active)
+                {
+                    m_EscapeCountdown -= Arena.Env.DecisionPeriod * Time.fixedDeltaTime;
+                    if (!m_HasEscapeTarget || m_EscapeCountdown <= 0f || Vector3.Distance(me, m_EscapeTarget) < 1f)
+                    {
+                        Vector3? current = m_HasEscapeTarget ? m_EscapeTarget : (Vector3?)null;
+                        if (!navigation.EscapeTarget(me, other, Body.HeadingForward, current, out m_EscapeTarget)) return false;
+                        m_HasEscapeTarget = true;
+                        m_EscapeCountdown = 0.4f;
+                    }
+                }
+                target = m_EscapeTarget;
+            }
+            if (!navigation.Direction(me, target, m_ScriptedPath, m_DropTraversal,
+                IsIt ? null : m_EscapeRoute, out var desired))
+            {
+                m_EscapeCountdown = 0f;
+                return false;
+            }
+            if (desired.sqrMagnitude < 0.01f) return true;
+            var angle = Vector3.SignedAngle(Body.HeadingForward, desired, Vector3.up);
+            turn = Mathf.Clamp(angle / 40f, -1f, 1f);
+            // Keep moving through ordinary bends; pivot only when the route is behind us.
+            move = Mathf.Max(0f, Mathf.Cos(angle * Mathf.Deg2Rad));
+            sprint = Mathf.Abs(angle) < 20f && desired.magnitude > 2f && Stamina > 0.2f &&
+                !m_DropTraversal.active;
+            return true;
         }
 
         /// <summary>Joints mode heuristic: an open-loop trot (diagonal legs in phase) whose stride

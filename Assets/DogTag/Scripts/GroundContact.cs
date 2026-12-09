@@ -8,6 +8,7 @@ namespace DogTag
     public class GroundContact : MonoBehaviour
     {
         public Collider[] Surfaces;
+        public Collider Floor;
         readonly HashSet<Collider> m_Contacts = new HashSet<Collider>();
         public bool Touching => m_Contacts.Count > 0;
 
@@ -17,7 +18,8 @@ namespace DogTag
 
         void OnCollisionStay(Collision collision)
         {
-            if (Surfaces != null && Array.IndexOf(Surfaces, collision.collider) >= 0)
+            if (collision.collider == Floor ||
+                (Surfaces != null && Array.IndexOf(Surfaces, collision.collider) >= 0))
             {
                 m_Contacts.Add(collision.collider);
             }

@@ -4,6 +4,21 @@ using UnityEngine;
 
 namespace DogTag
 {
+    public enum TestEnvironment
+    {
+        Custom,
+        Empty,
+        Obstacles,
+        Mud,
+        Platform
+    }
+
+    public enum TestChaser
+    {
+        FirstDog,
+        SecondDog
+    }
+
     /// <summary>How the policy moves a dog. Fixed for the lifetime of the process, because it
     /// sets the size of the observation and action vectors.</summary>
     public enum ControlMode
@@ -61,6 +76,28 @@ namespace DogTag
         [Tooltip("[num_obstacles] Crates and bushes scattered in the arena each episode (0 to 12).")]
         public int obstacleCount = 8;
 
+        [Header("Terrain (steering mode)")]
+        [Tooltip("[andrew_layout] Custom only: side bridge, four mud patches and a pushable interior gate.")]
+        public bool andrewLayout;
+
+        [Tooltip("[mud_enabled] Two fixed mud patches slow both dogs equally.")]
+        public bool mudEnabled = true;
+
+        [Range(0.2f, 1f)]
+        [Tooltip("[mud_speed_multiplier] Movement speed while standing on mud. No stacking.")]
+        public float mudSpeedMultiplier = 0.55f;
+
+        [Tooltip("[platform_enabled] A solid low platform with two opposite ramps; no underpass.")]
+        public bool platformEnabled = true;
+
+        [Tooltip("[platform_side_drops] Scripted dogs may use safe, one-way drops from the deck sides.")]
+        public bool platformSideDrops = true;
+
+        [Range(0f, 2f)]
+        [Tooltip("[max_drop_height] Maximum height of a scripted walk-off route, in metres.")]
+        public float maxDropHeight = 1.5f;
+
+        [Header("Game Rules")]
         [Tooltip("[episode_seconds] Episode length in simulated seconds.")]
         public float episodeSeconds = 30f;
 
@@ -102,6 +139,17 @@ namespace DogTag
         [Tooltip("[randomize_it] Pick the chaser at random each episode; otherwise it alternates.")]
         public bool randomizeIt = true;
 
+        public TagRules ForTestEnvironment(TestEnvironment environment, int obstacles)
+        {
+            var r = (TagRules)MemberwiseClone();
+            if (environment == TestEnvironment.Custom) return r;
+            r.andrewLayout = false;
+            r.obstacleCount = environment == TestEnvironment.Empty ? 0 : Mathf.Clamp(obstacles, 0, TagArena.MaxObstacles);
+            r.mudEnabled = environment == TestEnvironment.Mud || environment == TestEnvironment.Platform;
+            r.platformEnabled = environment == TestEnvironment.Platform;
+            return r;
+        }
+
         public TagRules WithOverrides(EnvironmentParameters p)
         {
             var r = (TagRules)MemberwiseClone();
@@ -110,7 +158,13 @@ namespace DogTag
                 return r;
             }
             r.arenaSize = Mathf.Clamp(p.GetWithDefault("arena_size", arenaSize), 8f, 50f);
+            r.andrewLayout = p.GetWithDefault("andrew_layout", andrewLayout ? 1f : 0f) > 0.5f;
             r.obstacleCount = Mathf.Clamp(Mathf.RoundToInt(p.GetWithDefault("num_obstacles", obstacleCount)), 0, TagArena.MaxObstacles);
+            r.mudEnabled = p.GetWithDefault("mud_enabled", mudEnabled ? 1f : 0f) > 0.5f;
+            r.mudSpeedMultiplier = Mathf.Clamp(p.GetWithDefault("mud_speed_multiplier", mudSpeedMultiplier), 0.2f, 1f);
+            r.platformEnabled = p.GetWithDefault("platform_enabled", platformEnabled ? 1f : 0f) > 0.5f;
+            r.platformSideDrops = p.GetWithDefault("platform_side_drops", platformSideDrops ? 1f : 0f) > 0.5f;
+            r.maxDropHeight = Mathf.Clamp(p.GetWithDefault("max_drop_height", maxDropHeight), 0f, 2f);
             r.episodeSeconds = Mathf.Max(1f, p.GetWithDefault("episode_seconds", episodeSeconds));
             r.tagEndsEpisode = p.GetWithDefault("tag_ends_episode", tagEndsEpisode ? 1f : 0f) > 0.5f;
             r.tagRange = Mathf.Max(0.3f, p.GetWithDefault("tag_range", tagRange));

@@ -36,6 +36,10 @@ namespace DogTag
             "Command line: --dogtag-control steering|joints")]
         public ControlMode controlMode = ControlMode.Steering;
 
+        [Tooltip("Opt-in steering observation format: 44 values instead of 37. Requires matching Python/model " +
+            "changes. Captured when dogs are created; stop Play before changing. Joints stays at 72 values.")]
+        public bool includeTerrainObservations;
+
         [Tooltip("Copies of the arena, each with its own two dogs. Command line: --dogtag-arenas N")]
         [Range(1, 64)]
         public int arenaCount = 1;
@@ -51,6 +55,20 @@ namespace DogTag
         [Tooltip("Seed for spawn points and obstacles; -1 seeds from the clock. Python can reseed on " +
             "reset with the 'seed' environment parameter. Command line: --dogtag-seed N")]
         public int seed = -1;
+
+        [Header("Reproducible Test Environments")]
+        [Tooltip("Custom preserves Rules. Named tests repeat the same layout and starting state each episode.")]
+        public TestEnvironment testEnvironment = TestEnvironment.Custom;
+
+        [Range(0, 16777215)]
+        [Tooltip("Case seed for named tests. A different seed creates another reproducible case.")]
+        public int testSeed = 42;
+
+        [Range(0, TagArena.MaxObstacles)]
+        public int testObstacleCount = 4;
+
+        [Tooltip("The starting chaser in named tests: first or second entry in Dogs.")]
+        public TestChaser testChaser = TestChaser.FirstDog;
 
         public TagRules rules = new TagRules();
 
@@ -94,6 +112,52 @@ namespace DogTag
         public int ViewedArena { get; set; }
 
         GUIStyle m_HudStyle;
+        GUIStyle m_StaminaNameStyle;
+        GUIStyle m_StaminaStatusStyle;
+        bool m_RestartTestRequested;
+        static readonly string[] s_TestNames = { "Empty", "Obstacles", "Mud", "Platform" };
+
+        public TestEnvironment ResolveTestEnvironment(EnvironmentParameters parameters)
+        {
+            return parameters == null ? testEnvironment : (TestEnvironment)Mathf.Clamp(
+                Mathf.RoundToInt(parameters.GetWithDefault("test_environment", (float)testEnvironment)), 0, 4);
+        }
+
+        public int ResolveTestSeed(EnvironmentParameters parameters)
+        {
+            var value = testSeed;
+            if (parameters != null)
+            {
+                var resetSeed = parameters.GetWithDefault("seed", -1f);
+                value = Mathf.RoundToInt(parameters.GetWithDefault("test_seed", resetSeed >= 0f ? resetSeed : testSeed));
+            }
+            return Mathf.Clamp(value, 0, 16777215);
+        }
+
+        public int ResolveTestChaser(EnvironmentParameters parameters) => parameters == null ? (int)testChaser :
+            Mathf.Clamp(Mathf.RoundToInt(parameters.GetWithDefault("test_chaser", (float)testChaser)), 0, 1);
+
+        public TagRules ResolveRules(EnvironmentParameters parameters)
+        {
+            var environment = ResolveTestEnvironment(parameters);
+            if (environment != TestEnvironment.Custom && controlMode != ControlMode.Steering)
+                throw new InvalidOperationException("Named test environments require Steering mode. Use Custom for Joints.");
+            return rules.WithOverrides(parameters).ForTestEnvironment(environment, testObstacleCount);
+        }
+
+        public void SelectTestEnvironment(TestEnvironment environment)
+        {
+            if (controlMode != ControlMode.Steering || !Enum.IsDefined(typeof(TestEnvironment), environment)) return;
+            testEnvironment = environment;
+            m_RestartTestRequested = true;
+        }
+
+        void Update()
+        {
+            if (!m_RestartTestRequested) return;
+            m_RestartTestRequested = false;
+            foreach (var arena in Arenas) arena.RestartTestEpisode();
+        }
 
         void Awake()
         {
@@ -157,7 +221,7 @@ namespace DogTag
         }
 
         /// <summary>Creates an inactive dog; the arena activates it once both dogs exist.</summary>
-        public DogAgent CreateDog(TagArena arena, int index, Collider[] ground)
+        public DogAgent CreateDog(TagArena arena, int index, Collider floor)
         {
             var setup = dogs[index];
             var go = new GameObject(setup.name);
@@ -165,13 +229,14 @@ namespace DogTag
             go.transform.SetParent(arena.transform, false);
 
             var body = go.AddComponent<DogBody>();
-            body.Build(controlMode, setup, ground, arena.FloorY);
+            body.Build(controlMode, setup, floor, arena.FloorY);
+            body.SetGroundSurfaces(arena.GroundSurfaces);
 
             // The behavior has to be fully described before the agent is enabled.
             var behavior = go.AddComponent<BehaviorParameters>();
             behavior.BehaviorName = BehaviorName;
             behavior.TeamId = index;
-            behavior.BrainParameters.VectorObservationSize = DogAgent.ObservationSize(controlMode);
+            behavior.BrainParameters.VectorObservationSize = DogAgent.ObservationSize(controlMode, includeTerrainObservations);
             behavior.BrainParameters.NumStackedVectorObservations = 1;
             behavior.BrainParameters.ActionSpec = ActionSpec.MakeContinuous(DogAgent.ActionSize(controlMode));
             behavior.BehaviorType = setup.heuristicOnly ? BehaviorType.HeuristicOnly : BehaviorType.Default;
@@ -181,6 +246,7 @@ namespace DogTag
             agent.Arena = arena;
             agent.Index = index;
             agent.Body = body;
+            agent.ConfigureTerrainObservations(includeTerrainObservations);
             agent.heuristic = setup.heuristic;
 
             var requester = go.AddComponent<DecisionRequester>();
@@ -215,6 +281,11 @@ namespace DogTag
                         break;
                     case "--dogtag-seed":
                         int.TryParse(value, out seed);
+                        break;
+                    case "--dogtag-terrain-observations":
+                        if (value == "1" || value == "true" || value == "on") includeTerrainObservations = true;
+                        else if (value == "0" || value == "false" || value == "off") includeTerrainObservations = false;
+                        else Debug.LogWarning("--dogtag-terrain-observations expects on or off.");
                         break;
                     case "--dogtag-dog0":
                         ApplyDogArgument(dogs[0], value);
@@ -284,19 +355,93 @@ namespace DogTag
                     padding = new RectOffset(10, 10, 8, 8)
                 };
                 m_HudStyle.normal.textColor = Color.white;
+                m_HudStyle.wordWrap = true;
+                m_StaminaNameStyle = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = 14,
+                    clipping = TextClipping.Clip,
+                    alignment = TextAnchor.MiddleLeft
+                };
+                m_StaminaNameStyle.normal.textColor = Color.white;
+                m_StaminaStatusStyle = new GUIStyle(m_StaminaNameStyle)
+                {
+                    fontSize = 12,
+                    alignment = TextAnchor.MiddleRight
+                };
             }
             var scale = Mathf.Max(1f, Screen.height / 720f);
-            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            var previousMatrix = GUI.matrix;
+            var previousColor = GUI.color;
+            try
+            {
+                GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+                var arena = Arenas[Mathf.Clamp(ViewedArena, 0, Arenas.Count - 1)];
+                var it = arena.Dogs[arena.ItIndex];
+                var text =
+                    $"<b>Dog Tag</b>  ·  {controlMode}  ·  arena {arena.Index + 1}/{Arenas.Count}  ·  {arena.TimeLeftSeconds:0.0} s left\n" +
+                    $"Environment: {arena.CurrentTestEnvironment}" +
+                    (arena.CurrentTestEnvironment == TestEnvironment.Custom ? "\n" : $"  ·  Seed: {arena.LayoutSeed}\n") +
+                    $"<color=#ff5a5a><b>IT:</b></color> {it.name}{(it.FrozenTime > 0f ? "  (counting...)" : "")}\n" +
+                    $"Tags  {dogs[0].name} <b>{arena.Score[0]}</b> : <b>{arena.Score[1]}</b> {dogs[1].name}\n" +
+                    $"{dogs[0].name}: {ControllerName(dogs[0])}   {dogs[1].name}: {ControllerName(dogs[1])}";
+                var width = Mathf.Min(470f, Screen.width / scale - 24f);
+                if (width <= 0f) return;
+                var headerHeight = m_HudStyle.CalcHeight(new GUIContent(text), width);
+                var hasStamina = controlMode == ControlMode.Steering;
+                GUI.Box(new Rect(12f, 12f, width, headerHeight + (hasStamina ? 166f : 0f)), text, m_HudStyle);
+                if (hasStamina)
+                {
+                    for (var i = 0; i < 2; i++)
+                    {
+                        DrawStamina(new Rect(22f, 12f + headerHeight + i * 48f, width - 20f, 42f),
+                            arena.Dogs[i], dogs[i]);
+                    }
+                    var toolbarY = 12f + headerHeight + 100f;
+                    var enabled = GUI.enabled;
+                    var connected = Academy.IsInitialized && Academy.Instance.IsCommunicatorOn;
+                    GUI.enabled = enabled && !connected;
+                    var selected = (int)arena.CurrentTestEnvironment - 1;
+                    var next = GUI.Toolbar(new Rect(22f, toolbarY, width - 20f, 26f), selected, s_TestNames);
+                    if (next >= 0 && next != selected) SelectTestEnvironment((TestEnvironment)(next + 1));
+                    GUI.enabled = enabled && !connected && arena.CurrentTestEnvironment != TestEnvironment.Custom;
+                    if (GUI.Button(new Rect(22f, toolbarY + 30f, width - 20f, 24f),
+                        new GUIContent("Replay Case", "Restart this layout and starting state.")))
+                        m_RestartTestRequested = true;
+                    GUI.enabled = enabled;
+                }
+            }
+            finally
+            {
+                GUI.matrix = previousMatrix;
+                GUI.color = previousColor;
+            }
+        }
 
-            var arena = Arenas[Mathf.Clamp(ViewedArena, 0, Arenas.Count - 1)];
-            var it = arena.Dogs[arena.ItIndex];
-            var text =
-                $"<b>Dog Tag</b>  ·  {controlMode}  ·  arena {arena.Index + 1}/{Arenas.Count}  ·  {arena.TimeLeftSeconds:0.0} s left\n" +
-                $"<color=#ff5a5a><b>IT:</b></color> {it.name}{(it.FrozenTime > 0f ? "  (counting...)" : "")}\n" +
-                $"Tags  {dogs[0].name} <b>{arena.Score[0]}</b> : <b>{arena.Score[1]}</b> {dogs[1].name}\n" +
-                $"{dogs[0].name}: {ControllerName(dogs[0])}   {dogs[1].name}: {ControllerName(dogs[1])}\n" +
-                "<size=12>WASD + LShift / arrows + RShift drive keyboard dogs  ·  C camera  ·  N next arena</size>";
-            GUI.Box(new Rect(12f, 12f, 470f, 112f), text, m_HudStyle);
+        void DrawStamina(Rect row, DogAgent agent, DogSetup setup)
+        {
+            var stamina = Mathf.Clamp01(agent.Stamina);
+            var state = stamina <= 0f ? "Empty" : agent.Sprinting ? "Sprinting" :
+                stamina >= 0.999f ? "Full" : "Recovering";
+            var status = $"{Mathf.RoundToInt(stamina * 100f)}%  {state}";
+            var statusWidth = m_StaminaStatusStyle.CalcSize(new GUIContent(status)).x + 8f;
+            DrawHudColor(new Rect(row.x, row.y + 6f, 10f, 10f), setup.collarColor);
+            GUI.Label(new Rect(row.x + 16f, row.y, Mathf.Max(0f, row.width - statusWidth - 20f), 22f),
+                $"{setup.name} ({(agent.IsIt ? "Chaser" : "Runner")})", m_StaminaNameStyle);
+            GUI.Label(new Rect(row.xMax - statusWidth, row.y, statusWidth, 22f), status, m_StaminaStatusStyle);
+            var track = new Rect(row.x, row.y + 26f, row.width, 10f);
+            DrawHudColor(track, new Color(0.12f, 0.14f, 0.15f, 1f));
+            var fill = stamina <= 0.25f ? new Color(1f, 0.66f, 0.2f) : new Color(0.3f, 0.85f, 0.58f);
+            if (stamina <= 0f) fill = new Color(1f, 0.3f, 0.3f);
+            DrawHudColor(new Rect(track.x, track.y, track.width * stamina, track.height), fill);
+        }
+
+        static void DrawHudColor(Rect rect, Color color)
+        {
+            if (rect.width <= 0f || rect.height <= 0f) return;
+            var previous = GUI.color;
+            GUI.color = color;
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = previous;
         }
     }
 }
