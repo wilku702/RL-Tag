@@ -35,7 +35,7 @@ are required. Custom remains the default and preserves the original Rules config
 | Platform | Test Obstacle Count | on | on |
 | Gate | Test Obstacle Count | four patches | side bridge + pushable gate/divider |
 | Rail Yards | Test Obstacle Count | off | center bridge + minecarts and tracks |
-| Closed Yards | Test Obstacle Count | off | a fenced room per corner; top and bottom tracks enter the rooms beside them through each room's only doorway; bridges over the fences join the left rooms and the right rooms |
+| Closed Yards | Test Obstacle Count | off | a fenced room per corner; top and bottom tracks enter the rooms beside them through each room's only doorway, just wider than the minecart, which closes it; bridges level with the fence tops (curbed sides) join the left rooms and the right rooms; minecarts move only when bitten |
 
 The first four stages are cumulative; Gate and Rail Yards are separate layouts. All six named
 profiles use the same deterministic seed/reset rules. Arena size, time limit, speed advantage, stamina, rewards,

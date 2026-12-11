@@ -17,6 +17,7 @@ namespace DogTag
         enum RailEnds { OuterCorner, InnerJoin, HorizontalCorner, Square }
 
         const float k_FenceThickness = 0.16f;
+        const float k_FenceHeight = .85f;
         const int k_SleeperCount = 16;
         const float k_RailThickness = .062f;
         static readonly Color k_FenceColor = new Color(0.97f, 0.97f, 0.95f);
@@ -40,30 +41,29 @@ namespace DogTag
             (new Vector2(-.24f, -.32f), new Vector2(-.24f, .32f), .8275f, RailEnds.InnerJoin),
             (new Vector2(-.39f, .32f), new Vector2(.39f, .32f), .88f, RailEnds.HorizontalCorner)
         };
-        // Two rooms: this corner's, and its mirror image on the other side of the centre line. Each
-        // fence is solid apart from the gap the horizontal track runs through, the room's doorway.
-        static readonly (Vector2 start, Vector2 end)[] k_ClosedFences =
-        {
-            (new Vector2(-.12f, .10f), new Vector2(-.12f, .268f)),
-            (new Vector2(-.12f, .372f), new Vector2(-.12f, .50f)),
-            (new Vector2(-.50f, .10f), new Vector2(-.12f, .10f)),
-            (new Vector2(.12f, .10f), new Vector2(.12f, .268f)),
-            (new Vector2(.12f, .372f), new Vector2(.12f, .50f)),
-            (new Vector2(.12f, .10f), new Vector2(.50f, .10f))
-        };
+        // Two rooms: this corner's, and its mirror image on the other side of the centre line, walled
+        // off at x = +-k_ClosedWallX and z = .10 (see ClosedFences). Each wall is solid apart from the
+        // gap the horizontal track runs through, the room's doorway. The doorway is only
+        // k_DoorwayClearance wider than the cart on each side, so a cart standing in it closes it.
+        const float k_ClosedWallX = .12f;
+        const float k_ClosedTrackZ = .32f;
+        const float k_DoorwayClearance = .05f;  // metres
         // The cart starts midway between the two doorways.
         static readonly (Vector2 start, Vector2 end, float spawnFraction, RailEnds ends)[] k_ClosedTracks =
         {
-            (new Vector2(-.39f, .32f), new Vector2(.39f, .32f), .5f, RailEnds.Square)
+            (new Vector2(-.39f, k_ClosedTrackZ), new Vector2(.39f, k_ClosedTrackZ), .5f, RailEnds.Square)
         };
         // Closed style: a bridge along z from this corner's room over both fences into the room on
-        // the other side of the z = 0 line. Fractions of the arena size, except the height, which
-        // has to clear the 0.85 m fences. The ramps stop short of the track (z = .32).
+        // the other side of the z = 0 line. Fractions of the arena size, except the heights (metres):
+        // the deck is level with the fence tops (1 cm above, so the two surfaces don't flicker where
+        // the deck covers a fence), and curbs along its sides stop a dog stepping off onto a fence
+        // top and walking along it. The ramps stop short of the track (z = .32).
         const float k_BridgeX = -.31f;
         const float k_BridgeHalfWidth = .0875f;
         const float k_BridgeDeckHalfLength = .11f;
         const float k_BridgeRampEnd = .28f;
-        const float k_BridgeHeight = 1.2f;
+        const float k_BridgeHeight = k_FenceHeight + .01f;
+        const float k_CurbHeight = .25f;
         static readonly Color k_BridgeStone = new Color(0.49f, 0.55f, 0.57f);
         static readonly Color k_BridgeTrim = new Color(0.95f, 0.77f, 0.22f);
         static Mesh s_WedgeMesh;
@@ -83,11 +83,12 @@ namespace DogTag
             public float spawnFraction;
             public DogBody holder;
             public Transform grip;
+            public float speed;  // along the track (m/s)
         }
 
         readonly Transform m_Root;
         readonly float m_Orientation;
-        readonly (Vector2 start, Vector2 end)[] m_FenceLines;
+        (Vector2 start, Vector2 end)[] m_FenceLines;
         readonly (Vector2 start, Vector2 end, float spawnFraction, RailEnds ends)[] m_TrackLines;
         readonly BoxCollider[] m_Fences;
         readonly Crate[] m_Crates;
@@ -108,7 +109,7 @@ namespace DogTag
             Style style = Style.Classic)
         {
             YardStyle = style;
-            m_FenceLines = style == Style.Closed ? k_ClosedFences : k_ClassicFences;
+            m_FenceLines = style == Style.Closed ? ClosedFences(0f) : k_ClassicFences;  // sized in Layout
             m_TrackLines = style == Style.Closed ? k_ClosedTracks : k_ClassicTracks;
             m_Fences = new BoxCollider[m_FenceLines.Length];
             m_Crates = new Crate[m_TrackLines.Length];
@@ -124,11 +125,11 @@ namespace DogTag
             {
                 var root = Shapes.Pivot(m_Root, "Minecart " + (i + 1), Vector3.zero);
                 var crate = new Crate { body = root.gameObject.AddComponent<Rigidbody>() };
-                crate.body.mass = 2.8f;
+                // Kinematic: dogs can't push a cart; only a bite moves it (see Step).
+                crate.body.isKinematic = true;
                 crate.body.useGravity = false;
-                crate.body.linearDamping = 4f;
                 crate.body.interpolation = RigidbodyInterpolation.Interpolate;
-                crate.body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+                crate.body.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
                 crate.stop = root.gameObject.AddComponent<ConfigurableJoint>();
                 crate.stop.autoConfigureConnectedAnchor = false;
                 crate.stop.xMotion = ConfigurableJointMotion.Limited;
@@ -161,10 +162,27 @@ namespace DogTag
                     collider.sharedMesh = WedgeMesh();
                     collider.convex = true;
                     m_BridgeRamps[i] = ramp;
-                    m_BridgeTrims[i] = Shapes.Part(PrimitiveType.Cube, m_Bridge, "Bridge Edge " + (i + 1), Vector3.zero,
+                    m_BridgeTrims[i] = Shapes.Part(PrimitiveType.Cube, m_Bridge, "Bridge Curb " + (i + 1), Vector3.zero,
                         Vector3.zero, Vector3.one, k_BridgeTrim, false);
+                    m_BridgeTrims[i].gameObject.AddComponent<BoxCollider>().sharedMaterial = material;
                 }
             }
+        }
+
+        /// <summary>The closed style's fences, as fractions of the arena size: for each room, its wall
+        /// along x = +-k_ClosedWallX from the z = .10 fence to the arena edge, broken by a doorway of
+        /// half-width <paramref name="doorwayHalfWidth"/> around the track, and its z = .10 fence.</summary>
+        static (Vector2 start, Vector2 end)[] ClosedFences(float doorwayHalfWidth)
+        {
+            var lines = new (Vector2 start, Vector2 end)[6];
+            for (var room = 0; room < 2; room++)
+            {
+                var x = room == 0 ? -k_ClosedWallX : k_ClosedWallX;
+                lines[3 * room] = (new Vector2(x, .10f), new Vector2(x, k_ClosedTrackZ - doorwayHalfWidth));
+                lines[3 * room + 1] = (new Vector2(x, k_ClosedTrackZ + doorwayHalfWidth), new Vector2(x, .50f));
+                lines[3 * room + 2] = (new Vector2(x, .10f), new Vector2(Mathf.Sign(x) * .50f, .10f));
+            }
+            return lines;
         }
 
         /// <summary>A unit ramp: full height (1) along its z = 0 edge, down to the ground at z = 1;
@@ -232,10 +250,14 @@ namespace DogTag
         {
             m_Size = size;
             m_CrateWidth = Mathf.Min(size * 0.065f, 1.12f);
+            if (YardStyle == Style.Closed)
+            {
+                m_FenceLines = ClosedFences((m_CrateWidth * .5f + k_DoorwayClearance) / size);
+            }
             for (var i = 0; i < m_Fences.Length; i++)
             {
                 var (start, end) = m_FenceLines[i];
-                Line(m_Fences[i].transform, Point(start), Point(end), .85f, k_FenceThickness, .425f);
+                Line(m_Fences[i].transform, Point(start), Point(end), k_FenceHeight, k_FenceThickness, k_FenceHeight * .5f);
             }
             for (var i = 0; i < m_Crates.Length; i++)
             {
@@ -311,8 +333,9 @@ namespace DogTag
                     m_BridgeRamps[i].localRotation = Quaternion.Euler(0f, i * 180f, 0f);
                     m_BridgeRamps[i].localScale = new Vector3(2f * halfWidth, k_BridgeHeight,
                         (k_BridgeRampEnd - k_BridgeDeckHalfLength) * size);
-                    m_BridgeTrims[i].localPosition = new Vector3(side * (halfWidth - .07f), k_BridgeHeight + .005f, 0f);
-                    m_BridgeTrims[i].localScale = new Vector3(.1f, .01f, 2f * deckHalf);
+                    // Along the deck and a little way onto each ramp, past the fences under the deck.
+                    m_BridgeTrims[i].localPosition = new Vector3(side * (halfWidth - .07f), k_BridgeHeight + k_CurbHeight * .5f, 0f);
+                    m_BridgeTrims[i].localScale = new Vector3(.1f, k_CurbHeight, 2f * deckHalf + .6f);
                 }
             }
             Reset();
@@ -329,13 +352,12 @@ namespace DogTag
             foreach (var crate in m_Crates)
             {
                 Release(crate);
+                crate.speed = 0f;
                 var spawn = crate.start + crate.axis * (crate.length * crate.spawnFraction);
                 crate.body.transform.position = spawn;
                 if (Application.isPlaying)
                 {
                     crate.body.position = spawn;
-                    crate.body.linearVelocity = Vector3.zero;
-                    crate.body.angularVelocity = Vector3.zero;
                 }
             }
         }
@@ -499,18 +521,15 @@ namespace DogTag
             }
         }
 
+        /// <summary>Moves each cart along its track. Carts are kinematic, so pushing doesn't move
+        /// them: only a dog holding a handle does, the cart following its mouth at up to 3 m/s. Let go
+        /// and the cart stops within about 0.2 m. A moving cart shoves dogs out of its way.</summary>
         public void Step(float dt)
         {
             foreach (var crate in m_Crates)
             {
-                var along = Vector3.Dot(crate.body.position - crate.start, crate.axis);
-                var position = Mathf.Clamp(along, 0f, crate.length);
-                if (along != position)
-                {
-                    crate.body.position = crate.start + crate.axis * position;
-                }
-
-                var speed = Vector3.Dot(crate.body.linearVelocity, crate.axis);
+                var position = Mathf.Clamp(Vector3.Dot(crate.body.position - crate.start, crate.axis), 0f, crate.length);
+                var desiredSpeed = 0f;
                 if (crate.holder != null)
                 {
                     var offset = crate.holder.MouthPosition - GripPosition(crate, crate.grip);
@@ -520,12 +539,12 @@ namespace DogTag
                     }
                     else
                     {
-                        var desiredSpeed = Mathf.Clamp(Vector3.Dot(offset, crate.axis) * 12f, -3f, 3f);
-                        speed = Mathf.MoveTowards(speed, desiredSpeed, 22f * dt);
+                        desiredSpeed = Mathf.Clamp(Vector3.Dot(offset, crate.axis) * 12f, -3f, 3f);
                     }
                 }
-                crate.body.linearVelocity = crate.axis *
-                    Mathf.Clamp(speed, -position / dt, (crate.length - position) / dt);
+                crate.speed = Mathf.Clamp(Mathf.MoveTowards(crate.speed, desiredSpeed, 22f * dt),
+                    -position / dt, (crate.length - position) / dt);
+                crate.body.MovePosition(crate.start + crate.axis * (position + crate.speed * dt));
             }
         }
     }

@@ -50,7 +50,8 @@ namespace DogTag
     /// </code>
     /// Actions (continuous, [-1, 1]):
     /// <code>
-    /// Steering: 0 move (backwards as fast as forwards), 1 turn, 2 sprint (&gt; 0, either direction),
+    /// Steering: 0 move (backwards at 0.75 of the forward speed and acceleration), 1 turn, 2 sprint
+    /// (&gt; 0, either direction),
     /// 3 bite (&gt; 0.5)
     /// Joints:   see <see cref="DogBody.ActuateJoints"/> (21 values), then bite
     /// </code>

@@ -189,19 +189,20 @@ Every action is a decimal number from -1 to 1. Anything outside that range is cl
 
 | Index | Name | -1 | 0 | +1 |
 |---|---|---|---|---|
-| 0 | `move` | Backwards at full speed | Stop | Forwards at full speed |
+| 0 | `move` | Backwards at 0.75 of full speed | Stop | Forwards at full speed |
 | 1 | `turn` | Left at 220°/s | Straight | Right at 220°/s |
 | 2 | `sprint` | Off | Off | On (anything above 0) |
 | 3 | `bite` | Off | Off | On (anything above 0.5) |
 
 Running speed is 4.5 m/s and sprinting is 7 m/s; the chaser is 10% faster at both, and mud slows
-everyone to 55%. Backwards is as fast as forwards, and sprinting works in either direction while there is stamina
+everyone to 55%. Backwards is 0.75 of the forward speed and acceleration, and sprinting works in either direction while there is stamina
 left. A full tank lasts
 2.5 s and takes 5 s to refill. The leg movement is just animation in this mode.
 
 **Biting** grabs a minecart handle if one is within about 0.4 m of the mouth and the cart is in
 front of the dog. While bite stays on, the cart follows the dog's mouth along its track, so backing
 up pulls it; letting go, or the handle ending up more than about 0.7 m from the mouth, releases it.
+That is the only way to move a cart: bumping into one doesn't move it, and a released cart stops.
 `biting_crate` says when the grip worked. Outside the rail yards, bite does nothing.
 
 ### Joints mode: 22 numbers
@@ -245,7 +246,7 @@ Unity has eight layout presets, called test environments. Python picks one with
 | `platform` | 4 | Plus a raised deck with two ramps |
 | `gate` | 5 | Side bridge, four mud patches, and the fence across the middle with its pushable gate |
 | `rail_yards` | 6 | Two fenced corners with minecarts on tracks, a centre bridge, crates and trees |
-| `closed_yards` | 7 | A fenced room in each corner. The top and bottom tracks pass through a doorway in each room's inner wall, joining the two top rooms and the two bottom rooms; their minecarts start between the doorways, and one pushed into a doorway blocks most of it. A bridge over the walls joins the two left rooms, another the two right rooms. No vertical tracks or centre bridge. Scene: `DogTagClosedYards.unity` |
+| `closed_yards` | 7 | A fenced room in each corner. The top and bottom tracks pass through a doorway in each room's inner wall, joining the two top rooms and the two bottom rooms; their minecarts start between the doorways, and a doorway is only 10 cm wider than the cart, so a cart standing in it closes it. A bridge level with the wall tops, with low curbs along its sides, joins the two left rooms; another joins the two right rooms. No vertical tracks or centre bridge. Scene: `DogTagClosedYards.unity` |
 
 `bite` only does something in `rail_yards` and `closed_yards`, the layouts with minecarts. The
 presets need steering mode. Each one rebuilds its layout from the reset seed, so the same seed

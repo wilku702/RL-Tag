@@ -34,8 +34,9 @@ namespace DogTag
         [Header("Steering")]
         public float runSpeed = 4.5f;
         public float sprintSpeed = 7f;
-        [Tooltip("Fraction of the forward speed available when walking backwards (1: the same speed).")]
-        public float backwardFactor = 1f;
+        [Tooltip("Fraction of the forward speed and acceleration available when moving backwards " +
+            "(1: the same as forwards).")]
+        public float backwardFactor = 0.75f;
         [Tooltip("Degrees per second at full turn input.")]
         public float turnSpeed = 220f;
         [Tooltip("m/s² the body uses to reach the commanded velocity.")]
@@ -514,7 +515,8 @@ namespace DogTag
             {
                 velocity.y = 0f;
             }
-            var change = Vector3.ClampMagnitude(desired - velocity, acceleration * deltaTime);
+            var rate = move < 0f ? acceleration * backwardFactor : acceleration;
+            var change = Vector3.ClampMagnitude(desired - velocity, rate * deltaTime);
             Torso.AddForce(change, ForceMode.VelocityChange);
             Torso.angularVelocity = new Vector3(0f, turn * turnSpeed * Mathf.Deg2Rad, 0f);
         }

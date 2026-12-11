@@ -15,15 +15,15 @@ One dog is "it" (red ring and orb).
 
 The upper-left and lower-right corners each have an L-shaped white fence with open gaps and three
 blocky minecarts on wood-and-steel tracks. Both inner tracks join the top and bottom rails of the outer loop.
-The rails pass through the fence gaps. Each minecart slides on its own straight segment. A dog can push a minecart by
-contact, or hold its `bite` action above 0.5 near a handle and move backward to pull it. Crates travel
+The rails pass through the fence gaps. Each minecart slides on its own straight segment. A dog can't push a minecart: it
+moves only while a dog holds its `bite` action above 0.5 on a handle, following the dog's mouth (back up to pull it). Crates travel
 only along their marked tracks. The `biting_crate` observation indicates a successful grip.
 The rail yards are the **Rail Yards** test environment (`test_environment="rail_yards"` from
 Python, or Test Environment on the DogTag Environment object); everywhere else `bite` does nothing.
 `DogTag.unity` otherwise runs the Custom layout (gate, side bridge, 4 obstacles); `DogTagV2.unity`
 keeps its terrain scenario configuration. **Closed Yards** (`test_environment="closed_yards"`, and
 the scene `DogTagClosedYards.unity`) has a fenced room in each corner. The top and bottom tracks
-run through a doorway in each room's inner wall, linking the two top rooms and the two bottom
+run through a doorway (just wider than the minecart) in each room's inner wall, linking the two top rooms and the two bottom
 rooms; each track's minecart starts between the doorways. A bridge over the walls links the two
 left rooms, another the two right rooms. There are no vertical tracks and no centre bridge. See `Assets/DogTag/TestEnvironments.md` for all presets.
 The chaser tags by getting within 1.1 m (centre to centre). By default a tag ends the episode; with
@@ -251,3 +251,6 @@ the sliding crates as they move.
 
 [`docs/how-python-talks-to-unity.md`](docs/how-python-talks-to-unity.md) explains the connection,
 every observation and action, and the network.
+
+- 5 seconds: 1 mil scripted then 10 mil selfplay
+- 10 seconds: 10 mil selfplay

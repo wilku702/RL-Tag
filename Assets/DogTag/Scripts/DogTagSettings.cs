@@ -16,7 +16,7 @@ namespace DogTag
         RailYards,
         /// <summary>Four fenced rooms, one per corner, without Rail Yards' vertical tracks or centre
         /// bridge. The top and bottom tracks enter the two rooms beside them through the only gap in
-        /// each fence; a bridge over the fences links the two left rooms, another the two right ones.</summary>
+        /// each fence, a doorway just wider than the minecart, which closes it; a bridge over the fences links the two left rooms, another the two right ones.</summary>
         ClosedYards
     }
 
