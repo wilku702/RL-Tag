@@ -11,11 +11,13 @@ from .policy import NumpyPolicy
 class EpisodeOutcome(gym.Wrapper):
     """Adds ``info["outcome"]`` on the last step of each episode::
 
-        {"role": "chaser" | "runner", "won": bool, "steps": int, "opponent": str}
+        {"role": "chaser" | "runner", "won": bool, "steps": int, "opponent": str,
+         "test_environment": str}
 
     The chaser wins by tagging, the runner by lasting until the time-out. ``role`` is the role at
     the start of the episode, so this assumes tags end the episode (the default rules).
     ``opponent`` is ``info["opponent"]`` when an inner wrapper sets it, else ``opponent``.
+    ``test_environment`` is the one set from Python ("rail_yards", ...) or "default".
     """
 
     def __init__(self, env: gym.Env, opponent: str = "") -> None:
@@ -40,6 +42,7 @@ class EpisodeOutcome(gym.Wrapper):
                 "won": goal in info["events"],
                 "steps": self._steps,
                 "opponent": info.get("opponent", self.opponent),
+                "test_environment": self.env.unwrapped.test_environment or "default",
             }
         return obs, reward, terminated, truncated, info
 

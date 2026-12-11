@@ -7,6 +7,10 @@ CONTROLS = ("steering", "joints")
 DECISION_SECONDS = {"steering": 0.1, "joints": 0.06}
 RAY_COUNT = 16
 LEGS = ("front_left", "front_right", "rear_left", "rear_right")
+# Unity's TestEnvironment presets, in the order of their `test_environment` values (0 to 6).
+# "custom" uses the Rules on the DogTag Environment object; the others are fixed layouts
+# (Assets/DogTag/TestEnvironments.md). Only "rail_yards" has minecarts to bite. Steering only.
+TEST_ENVIRONMENTS = ("custom", "empty", "obstacles", "mud", "platform", "gate", "rail_yards")
 
 _SHARED_OBS = [
     "is_it",
@@ -39,6 +43,17 @@ _JOINT_OBS = (
     + [f"{leg}_{part}_contact" for leg in LEGS for part in ("upper", "lower")]
 )
 
+# Steering only, with terrain observations on (Assets/DogTag/TerrainObservations.md).
+_TERRAIN_OBS = [
+    "on_mud",
+    "elevation",
+    "opponent_relative_elevation",
+    "vertical_velocity",
+    "mud_left_front",
+    "mud_front",
+    "mud_right_front",
+]
+
 _STEERING_ACTIONS = ["move", "turn", "sprint", "bite"]
 _JOINT_ACTIONS = (
     [f"{leg}_{axis}" for leg in LEGS for axis in ("hip_pitch", "hip_roll", "knee")]
@@ -46,20 +61,54 @@ _JOINT_ACTIONS = (
     + ["yaw_assist", "bite"]
 )
 
-# Index of each named observation, e.g. OBS["is_it"] == 0. Shared by both control modes.
-OBS = {name: i for i, name in enumerate(_SHARED_OBS + _JOINT_OBS)}
+# Index of each named observation, e.g. OBS["is_it"] == 0. The joint and terrain observations
+# both start at 38, so a name only applies in the format that has it.
+OBS = {
+    **{name: i for i, name in enumerate(_SHARED_OBS + _JOINT_OBS)},
+    **{name: len(_SHARED_OBS) + i for i, name in enumerate(_TERRAIN_OBS)},
+}
 
 
-def _check(control: str) -> None:
+def _check(control: str, terrain: bool = False) -> None:
     if control not in CONTROLS:
         raise ValueError(f"control must be one of {CONTROLS}, got {control!r}")
+    if terrain and control != "steering":
+        raise ValueError("terrain observations exist in steering mode only")
 
 
-def observation_names(control: str) -> list[str]:
-    _check(control)
-    return list(_SHARED_OBS) + (list(_JOINT_OBS) if control == "joints" else [])
+def observation_names(control: str, terrain: bool = False) -> list[str]:
+    """Names of the observation vector, in order. ``terrain`` adds the 7 terrain observations
+    (steering only), which Unity sends when started with terrain observations on."""
+    _check(control, terrain)
+    extra = _JOINT_OBS if control == "joints" else _TERRAIN_OBS if terrain else []
+    return list(_SHARED_OBS) + list(extra)
 
 
 def action_names(control: str) -> list[str]:
     _check(control)
     return list(_STEERING_ACTIONS if control == "steering" else _JOINT_ACTIONS)
+
+
+def observation_format(size: int) -> tuple[str, bool]:
+    """(control, terrain) of an observation vector of this length: 38, 45 or 73."""
+    for control in CONTROLS:
+        for terrain in ((False, True) if control == "steering" else (False,)):
+            if len(observation_names(control, terrain)) == size:
+                return control, terrain
+    raise ValueError(f"No Dog Tag observation format has {size} values")
+
+
+def guess_names(observations: int, actions: int) -> tuple[list[str], list[str]]:
+    """Observation and action names for a network with these input and output sizes, for models
+    saved without them. Covers the current formats and the one before the bite action
+    (37 observations and 3 actions in steering mode, 72 and 21 in joints mode)."""
+    for control in CONTROLS:
+        for terrain in ((False, True) if control == "steering" else (False,)):
+            obs, act = observation_names(control, terrain), action_names(control)
+            if (observations, actions) == (len(obs), len(act)):
+                return obs, act
+            old_obs = [n for n in obs if n != "biting_crate"]
+            old_act = [n for n in act if n != "bite"]
+            if not terrain and (observations, actions) == (len(old_obs), len(old_act)):
+                return old_obs, old_act
+    raise ValueError(f"No Dog Tag format has {observations} observations and {actions} actions")

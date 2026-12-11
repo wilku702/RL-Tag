@@ -18,10 +18,13 @@ blocky minecarts on wood-and-steel tracks. Both inner tracks join the top and bo
 The rails pass through the fence gaps. Each minecart slides on its own straight segment. A dog can push a minecart by
 contact, or hold its `bite` action above 0.5 near a handle and move backward to pull it. Crates travel
 only along their marked tracks. The `biting_crate` observation indicates a successful grip.
-Rebuild the Unity player and start a new training run for this action and observation layout.
-This layout is enabled in `DogTag.unity`. `DogTagV2.unity` keeps its terrain scenario configuration.
+The rail yards are the **Rail Yards** test environment (`test_environment="rail_yards"` from
+Python, or Test Environment on the DogTag Environment object); everywhere else `bite` does nothing.
+`DogTag.unity` otherwise runs the Custom layout (gate, side bridge, 4 obstacles); `DogTagV2.unity`
+keeps its terrain scenario configuration. See `Assets/DogTag/TestEnvironments.md` for all presets.
 The chaser tags by getting within 1.1 m (centre to centre). By default a tag ends the episode; with
-`tag_ends_episode=0` roles swap instead and the new chaser is frozen for 2 s. Episodes last 30 s.
+`tag_ends_episode=0` roles swap instead and the new chaser is frozen for 2 s. Episodes last 60 s in
+`DogTag.unity` and 30 s in `DogTagV2.unity` (`episode_seconds`).
 
 Rewards are zero-sum: ±1 for a tag, the runner earns 1 spread over the episode for surviving (the
 chaser loses it), plus a small shaping term for distance closed (`distance_reward`, 0.02/m).
@@ -31,7 +34,7 @@ chaser loses it), plus a small shaping term for distance closed (`distance_rewar
 | | `steering` | `joints` |
 |---|---|---|
 | Actions | 4: move, turn, sprint, bite | 22: joint controls, yaw assist, bite |
-| Observations | 38 | 73 (38 + torso orientation, joint angles, strengths, foot contacts) |
+| Observations | 38, or 45 with terrain observations (mud, elevation) | 73 (38 + torso orientation, joint angles, strengths, foot contacts) |
 | Body | planar rigidbody, legs animated | articulated ragdoll (ConfigurableJoints), Puppo/Huggy style |
 | Decision every | 5 physics steps (0.1 s) | 3 physics steps (0.06 s) |
 
@@ -69,9 +72,12 @@ env = gym.make("DogTagJoints-v0")                         # joints mode
 env = gym.make("DogTag-v0", render_mode="human")          # watch in a window at real time
 env = gym.make("DogTag-v0", opponent=my_policy)           # opponent(obs) -> action, e.g. self-play
 env = gym.make("DogTag-v0", params={"arena_size": 12, "num_obstacles": 0})
+env = gym.make("DogTag-v0", test_environment="rail_yards")   # a preset; only this one has minecarts
+env = gym.make("DogTag-v0", terrain_observations=True)      # 45 observations instead of 38
 obs, info = env.reset(seed=0)
 obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
-# info: {"is_it": bool, "distance": metres, "events": ["tagged" | "got_tagged" | "timeout" | "fell" | ...]}
+# info: {"is_it": bool, "distance": metres, "biting": holding a minecart,
+#        "events": ["tagged" | "got_tagged" | "timeout" | "fell" | ...]}
 
 both = dogtag.DogTagParallelEnv(control="steering")      # PettingZoo: agents "dog_0", "dog_1"
 ```
@@ -81,14 +87,22 @@ both = dogtag.DogTagParallelEnv(control="steering")      # PettingZoo: agents "d
 - `player=1` controls Pepper instead of Biscuit.
 - `launch=False` connects to the Unity Editor (open `Assets/DogTag/Scenes/DogTag.unity`, press
   Play). Unity then uses the inspector settings: tick **Heuristic Only** on the dog Python should
-  not drive.
+  not drive, and match `terrain_observations` to **Include Terrain Observations** (on in
+  `DogTagV2.unity`). A mismatch stops at the first reset with a message saying which to change.
+- `test_environment`: `"custom"`, `"empty"`, `"obstacles"`, `"mud"`, `"platform"`, `"gate"` or
+  `"rail_yards"` (`dogtag.TEST_ENVIRONMENTS`). The presets need steering mode and use Unity's Test
+  Obstacle Count rather than `num_obstacles`. Their layout follows the reset seed, and Python picks
+  who is "it" at random each episode (Unity would always pick the same dog); pin it with
+  `test_chaser` (0 or 1). By default Unity's own setting applies (Custom in both scenes).
 - Each environment launches its own headless player on a free port, so vectorised envs
   (e.g. SB3 `SubprocVecEnv`) work. Headless runs at about 1,000 steps/s per env (`time_scale=100`).
 - Environment parameters (via `params=`, `reset(options=...)` or `env.unwrapped.set_params(...)`)
   stick until changed and apply from the next episode: `arena_size`, `num_obstacles`,
   `episode_seconds`, `tag_ends_episode`, `tag_range`, `tag_cooldown`, `it_speed_multiplier`,
   `tag_reward`, `survival_reward`, `distance_reward`, `fall_penalty`, `end_on_fall`,
-  `upright_assist`, `randomize_it`.
+  `upright_assist`, `randomize_it`, the Custom terrain (`gate_layout`, `mud_enabled`,
+  `mud_speed_multiplier`, `platform_enabled`, `platform_side_drops`, `max_drop_height`) and
+  `test_environment`, `test_seed`, `test_chaser`.
 - `reset(seed=...)` reproduces spawns and obstacles. Joints-mode physics is not bit-exact across
   resets (tiny float differences after the first physics step).
 
@@ -97,42 +111,58 @@ Examples (from `python/`):
 ```sh
 .venv/bin/python examples/random_agent.py               # connection check
 .venv/bin/python examples/random_agent.py --control joints --render
+.venv/bin/python examples/random_agent.py --test-environment rail_yards --render
 .venv/bin/python examples/two_dogs.py --render          # both dogs from Python (PettingZoo)
 .venv/bin/python examples/check_env.py                  # Gymnasium + PettingZoo API checkers
 ```
 
 ## Training
 
-PPO from [Stable-Baselines3](https://stable-baselines3.readthedocs.io), in two stages (from `python/`):
+PPO from [Stable-Baselines3](https://stable-baselines3.readthedocs.io), in two stages (from `python/`).
+Training and evaluation use **steering mode only**; joints mode stays available in the environment.
 
 ```sh
 # 1. Learn to chase and flee against the scripted dog
 .venv/bin/python -m dogtag.train --opponent scripted --steps 3e6 --name scripted
 # 2. Self-play, starting from stage 1
 .venv/bin/python -m dogtag.train --opponent selfplay --init runs/scripted/model.zip --steps 10e6 --name selfplay
+# Or train across layouts, including the minecarts (environments take turns at the presets)
+.venv/bin/python -m dogtag.train --test-environment custom,rail_yards --steps 3e6 --name yards
 
 .venv/bin/tensorboard --logdir runs                     # progress
 .venv/bin/python -m dogtag.evaluate runs/selfplay/policy.npz --episodes 50                 # vs scripted
 .venv/bin/python -m dogtag.evaluate runs/selfplay/policy.npz --opponent self --render      # watch it
 .venv/bin/python -m dogtag.evaluate runs/selfplay/policy.npz --opponent keyboard --render  # play it
+.venv/bin/python -m dogtag.evaluate runs/yards/policy.npz --test-environment rail_yards     # one layout
 ```
 
-- **One policy plays both roles.** "It" alternates between episodes and the `is_it` observation
+- **One policy plays both roles.** Who is "it" is random each episode and the `is_it` observation
   says which role the dog has. The learner also alternates between Biscuit and Pepper across
   environments.
+- **The network** is a tanh MLP, 128 × 128 (`--net`), for the actor and for the critic: 38 → 4,
+  or 45 → 4 with `--terrain-observations`. `policy.npz` stores the observation and action names it
+  was trained with.
+- **Layout changes:** `--init` (and `dogtag.evaluate`) accept a model trained on another layout,
+  such as one from before the bite action (37 → 3) or without terrain observations. The network
+  is widened by name: new inputs start with zero weight and new actions at mean 0, so the dog
+  plays as before and then learns to use them.
+- **Test environments:** `--test-environment` takes one preset or a comma-separated list that the
+  environments take turns at. With several, win rates are also logged per preset
+  (`scripted/rail_yards/chaser_win_rate`, ...).
 - **Self-play** drives the opponent dog with snapshots of the learner, one every 200k steps. Each
   episode faces the newest snapshot half the time and one of the 20 before it otherwise
   (`--snapshot-every`, `--window`, `--latest-ratio`). Two of the environments keep playing the
   scripted dog (`--scripted-envs`), which stops the pair drifting into habits that only work
   against each other and gives a fixed yardstick.
-- For self-play across every training environment, start with
-  `python -m dogtag.train --opponent selfplay --scripted-envs 0 --name selfplay_yards`.
+- For self-play in every training environment, start with
+  `python -m dogtag.train --opponent selfplay --scripted-envs 0 --test-environment rail_yards --name selfplay_yards`.
   In this configuration both dogs are driven by policies through Python, including while they
   learn to navigate the fence gaps and move the crates.
 - **What to watch:** `scripted/chaser_win_rate` and `scripted/runner_win_rate` (tags made as
   chaser, escapes as runner, over the last 200 episodes per pairing), and `scripted/chaser_seconds`
   / `scripted/runner_seconds` (time to tag, time survived). In self-play, `latest/...` and
-  `past/...` are the same against its own snapshots.
+  `past/...` are the same against its own snapshots. `bite/bite_rate` is how often the dog bites
+  and `bite/grip_rate` how often it holds a minecart (rail-yard environments only).
 - **Output** in `runs/<name>/`: `model.zip` (SB3), `policy.npz` (the actor alone, for
   `dogtag.evaluate` or as an opponent), `checkpoints/`, `opponents/`, `config.json`, the TensorBoard
   log and each Unity player's log. Ctrl+C stops early and still saves.
@@ -141,9 +171,6 @@ PPO from [Stable-Baselines3](https://stable-baselines3.readthedocs.io), in two s
 - **Rules** can be changed per run with `--param`, e.g. `--param num_obstacles=0` for an easier
   start, or `--param tag_ends_episode=0` (but then the logged win rates, which assume one role per
   episode, no longer mean much).
-- **Joints mode** (`--control joints`) uses the same scripts but is untuned: the dogs first have to
-  learn to walk, so expect a far longer run. Try `--param upright_assist=100` and lower it over
-  several runs (`--init` the previous one).
 
 ## Playing in the Editor
 
@@ -177,8 +204,12 @@ the sliding crates as they move.
 `python/dogtag`:
 
 - `env.py` wraps `mlagents_envs.UnityEnvironment` into the two environment classes.
+- `layout.py`: the names of every observation and action, mirroring `DogAgent.cs`.
 - `train.py` / `evaluate.py`: PPO training and evaluation (see Training).
 - `wrappers.py`: `EpisodeOutcome` (who won each episode, by role) and `SelfPlay` (drives the
   opponent with a pool of past snapshots).
 - `policy.py`: `NumpyPolicy`, a trained PPO actor in numpy, used for self-play opponents and saved
-  as `policy.npz`.
+  as `policy.npz`; and the network widening for layout changes.
+
+[`docs/how-python-talks-to-unity.md`](docs/how-python-talks-to-unity.md) explains the connection,
+every observation and action, and the network.
