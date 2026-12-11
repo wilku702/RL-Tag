@@ -1,22 +1,30 @@
-"""Trains a dog with PPO (Stable-Baselines3), against the scripted dog or by self-play.
+"""Trains a dog with PPO or SAC (Stable-Baselines3), against the scripted dog or by self-play.
 
 Steering mode only (move, turn, sprint, bite); joints mode exists in the environment but is not
 trained here. One policy plays both roles: who is "it" is random each episode and the observation
 says which role the dog has. Each environment runs its own headless Unity player.
 
-    .venv/bin/python -m dogtag.train --opponent scripted --steps 3e6 --name scripted
-    .venv/bin/python -m dogtag.train --opponent selfplay --init runs/scripted/model.zip --steps 20e6 --name selfplay
-    .venv/bin/python -m dogtag.train --test-environment custom,rail_yards --name yards   # mix layouts
+    .venv/bin/python -m dogtag.train --algo ppo --opponent scripted --steps 3e6 --name ppo-scripted
+    .venv/bin/python -m dogtag.train --algo ppo --opponent selfplay --init runs/ppo-scripted/model.zip --steps 10e6 --name ppo
+    .venv/bin/python -m dogtag.train --algo sac --opponent scripted --steps 3e6 --name sac-scripted
+    .venv/bin/python -m dogtag.train --algo sac --opponent selfplay --init runs/sac-scripted/model.zip --steps 10e6 --name sac
+    .venv/bin/python -m dogtag.versus runs/ppo/policy.npz runs/sac/policy.npz   # PPO vs SAC, both roles
     .venv/bin/tensorboard --logdir runs
+
+--algo picks the algorithm. Both get the same environments, opponents, discount (--gamma) and
+hidden layers (--net, 128 x 128); each keeps its usual activation (PPO tanh, SAC ReLU; see
+--activation) and its own update rule: PPO collects --n-steps per environment, then makes --epochs
+passes over them; SAC keeps a replay buffer (--buffer-size), acts randomly for its first
+--learning-starts steps, then makes --gradient-steps updates after every step of the environments.
 
 --test-environment picks Unity's layout presets (custom, empty, obstacles, mud, platform, gate,
 rail_yards); with several, the environments take turns. Only rail_yards has the minecarts that the
 bite action grabs. --terrain-observations adds the 7 terrain observations (45 inputs instead of 38).
 
---init continues from a saved model.zip. If it was trained on another observation or action
-layout (before the bite action, or without terrain observations), its network is widened: the
-new inputs start with zero weight and the new actions with mean 0, so it plays as before and
-learns to use them.
+--init continues from a saved model.zip of the same algorithm. If it was trained on another
+observation or action layout (before the bite action, or without terrain observations), its
+network is widened: the new inputs start with zero weight and the new actions with mean 0, so it
+plays as before and learns to use them. A SAC model starts again with an empty replay buffer.
 
 Self-play: the opponent dog is driven by snapshots of the learner, taken every --snapshot-every
 steps; each episode picks the newest one half the time and an older one (of the last --window)
@@ -44,7 +52,8 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
-from stable_baselines3 import PPO
+import torch as th
+from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import SubprocVecEnv
@@ -52,10 +61,16 @@ from threadpoolctl import threadpool_limits
 
 from .env import PROJECT_ROOT, DogTagEnv
 from .layout import DECISION_SECONDS, TEST_ENVIRONMENTS, action_names, guess_names, observation_names
-from .policy import NumpyPolicy, layout_changes, transfer_sb3
+from .policy import ALGORITHMS, NumpyPolicy, layout_changes, load_sb3, sb3_algorithm, transfer_sb3
 from .wrappers import EpisodeOutcome, SelfPlay
 
 CONTROL = "steering"  # the only control mode trained (joints mode exists in the environment only)
+MODELS = {"ppo": PPO, "sac": SAC}
+DEFAULTS = {  # per algorithm, for options left unset
+    "ppo": dict(batch_size=2048, ent_coef=0.0, activation="tanh"),
+    "sac": dict(batch_size=256, ent_coef="auto", activation="relu"),
+}
+LOG_EVERY = 8192  # environment steps between logged win rates (one PPO update with the defaults)
 
 
 def make_env(rank: int, terrain: bool, test_environment: str | None, player: int, selfplay: bool,
@@ -96,6 +111,7 @@ class DogTagCallback(BaseCallback):
         self._grips: list[float] = []
         self._next_save = save_every
         self._next_snapshot = 0
+        self._next_log = LOG_EVERY
 
     def _on_training_start(self) -> None:
         if self.selfplay_envs:
@@ -111,8 +127,11 @@ class DogTagCallback(BaseCallback):
                 if self.by_environment:
                     key = f"{outcome['opponent']}/{outcome['test_environment']}/{outcome['role']}"
                     self._games[key].append(result)
-        # Bite is the last action; Unity bites above 0.5.
-        self._bites.append(float(np.mean(self.locals["clipped_actions"][:, -1] > 0.5)))
+        # Bite is the last action; Unity bites above 0.5. (PPO's actions are clipped by the
+        # environment; SAC's are already in [-1, 1].)
+        actions = self.locals.get("clipped_actions")
+        actions = self.locals["actions"] if actions is None else actions
+        self._bites.append(float(np.mean(np.asarray(actions)[:, -1] > 0.5)))
         if self.yards.any():
             self._grips.append(float(np.mean([infos[i]["biting"] for i in np.flatnonzero(self.yards)])))
         if self.selfplay_envs and self.num_timesteps >= self._next_snapshot:
@@ -123,6 +142,10 @@ class DogTagCallback(BaseCallback):
         return True
 
     def _on_rollout_end(self) -> None:
+        # PPO ends a rollout every --n-steps, SAC after every step: log every LOG_EVERY steps.
+        if self.num_timesteps < self._next_log:
+            return
+        self._next_log = self.num_timesteps + LOG_EVERY
         for key, games in sorted(self._games.items()):
             wins, seconds = zip(*games)
             self.logger.record(f"{key}_win_rate", float(np.mean(wins)))
@@ -166,12 +189,15 @@ def parse_test_environments(text: str | None) -> list[str | None]:
     return names
 
 
-def read_initial_model(path: Path) -> tuple[PPO, tuple[list[str], list[str]]]:
+def read_initial_model(path: Path, algo: str):
     """The model to continue from and its observation and action names, checked before any Unity
     player starts."""
     if not path.is_file():
         raise SystemExit(f"--init: no model at {path}")
-    source = PPO.load(path, device="cpu")
+    if sb3_algorithm(path) != algo:
+        raise SystemExit(f"--init: {path} is a {sb3_algorithm(path).upper()} model, but this run trains "
+                         f"{algo.upper()} (--algo)")
+    source = load_sb3(path)
     try:
         source_layout = guess_names(source.observation_space.shape[0], source.action_space.shape[0])
     except ValueError as error:
@@ -181,21 +207,50 @@ def read_initial_model(path: Path) -> tuple[PPO, tuple[list[str], list[str]]]:
     return source, source_layout
 
 
-def initial_model(path: Path, source: PPO, source_layout: tuple[list[str], list[str]], env,
-                  layout: tuple[list[str], list[str]], seed: int, hyperparameters: dict) -> PPO:
+def initial_model(path: Path, source, source_layout: tuple[list[str], list[str]], env,
+                  layout: tuple[list[str], list[str]], seed: int, hyperparameters: dict):
     """``source`` (loaded from ``path``) set up to continue training on ``env``, widened to
     ``layout`` (the environment's observation and action names) if it was trained on another one."""
     if source_layout == layout:
-        return PPO.load(path, env=env, device="cpu", **hyperparameters)
+        return load_sb3(path, env=env, **hyperparameters)
     print(f"{path} was trained on another layout ({layout_changes(*source_layout, *layout)}); "
           "widening its network.", flush=True)
-    model = PPO("MlpPolicy", env, policy_kwargs=source.policy_kwargs, seed=seed, device="cpu", **hyperparameters)
+    model = type(source)("MlpPolicy", env, policy_kwargs=source.policy_kwargs, seed=seed, device="cpu",
+                         **hyperparameters)
     transfer_sb3(source, model, source_layout, layout)
     return model
 
 
+def algorithm_settings(args, run_dir: Path, continuing: bool) -> dict:
+    """Keyword arguments for the PPO or SAC constructor (also applied to a loaded model)."""
+    defaults = DEFAULTS[args.algo]
+    batch_size = args.batch_size or defaults["batch_size"]
+    ent_coef = defaults["ent_coef"] if args.ent_coef is None else args.ent_coef
+    common = dict(learning_rate=args.lr, gamma=args.gamma, batch_size=batch_size,
+                  tensorboard_log=str(run_dir), verbose=1)
+    if args.algo == "ppo":
+        return dict(common, n_steps=args.n_steps, n_epochs=args.epochs, gae_lambda=0.95, clip_range=0.2,
+                    ent_coef=float(ent_coef))
+    # A model that is already trained doesn't need the random warm-up, just enough data for a batch.
+    learning_starts = args.learning_starts if args.learning_starts is not None else (
+        batch_size if continuing else 10_000)
+    try:
+        ent_coef = float(ent_coef)
+    except ValueError:
+        pass  # "auto" or "auto_0.1": learned entropy temperature
+    return dict(common, buffer_size=int(args.buffer_size), learning_starts=int(learning_starts), tau=args.tau,
+                train_freq=args.train_freq, gradient_steps=args.gradient_steps, ent_coef=ent_coef)
+
+
+def policy_settings(algo: str, net: list[int], activation: str) -> dict:
+    # PPO's critic is a value network (vf), SAC's are Q networks (qf); both get the same layers.
+    arch = dict(pi=net, vf=net) if algo == "ppo" else dict(pi=net, qf=net)
+    return dict(net_arch=arch, activation_fn={"tanh": th.nn.Tanh, "relu": th.nn.ReLU}[activation])
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--algo", choices=ALGORITHMS, default="ppo", help="learning algorithm (default: ppo)")
     parser.add_argument("--opponent", choices=["scripted", "selfplay"], default="scripted")
     parser.add_argument("--test-environment", metavar="NAME[,NAME...]",
                         help=f"Unity layout preset(s), shared out across the environments: {', '.join(TEST_ENVIRONMENTS)} "
@@ -204,9 +259,10 @@ def main() -> None:
                         help="add the 7 terrain observations (45 inputs instead of 38)")
     parser.add_argument("--steps", type=float, default=3e6, help="environment steps to train for")
     parser.add_argument("--envs", type=int, default=8, help="parallel Unity players")
-    parser.add_argument("--name", help="run name (default: <opponent>-<date>-<time>)")
+    parser.add_argument("--name", help="run name (default: <algo>-<opponent>-<date>-<time>)")
     parser.add_argument("--runs-dir", type=Path, default=PROJECT_ROOT / "python" / "runs")
-    parser.add_argument("--init", type=Path, help="continue from a saved model.zip (widened if its layout differs)")
+    parser.add_argument("--init", type=Path,
+                        help="continue from a saved model.zip of the same algorithm (widened if its layout differs)")
     parser.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
                         help="environment parameter, e.g. num_obstacles=0 (repeatable; see README)")
     parser.add_argument("--seed", type=int, default=0)
@@ -216,27 +272,44 @@ def main() -> None:
     selfplay.add_argument("--snapshot-every", type=float, default=2e5, help="steps between opponent snapshots")
     selfplay.add_argument("--window", type=int, default=20, help="snapshots kept as opponents")
     selfplay.add_argument("--latest-ratio", type=float, default=0.5, help="chance of facing the newest snapshot")
+    both = parser.add_argument_group("both algorithms")
+    both.add_argument("--lr", type=float, default=3e-4, help="learning rate")
+    both.add_argument("--gamma", type=float, default=0.995, help="discount factor")
+    both.add_argument("--batch-size", type=int, help="minibatch size (default: PPO 2048, SAC 256)")
+    both.add_argument("--ent-coef", help="entropy bonus (default: PPO 0, SAC auto, i.e. learned)")
+    both.add_argument("--net", type=int, nargs="+", default=[128, 128],
+                      help="hidden layer sizes of the actor and of each critic (new models only)")
+    both.add_argument("--activation", choices=["tanh", "relu"],
+                      help="hidden-layer activation (new models only; default: PPO tanh, SAC relu)")
     ppo = parser.add_argument_group("PPO")
-    ppo.add_argument("--lr", type=float, default=3e-4)
     ppo.add_argument("--n-steps", type=int, default=1024, help="steps per environment per update")
-    ppo.add_argument("--batch-size", type=int, default=2048)
-    ppo.add_argument("--epochs", type=int, default=10)
-    ppo.add_argument("--gamma", type=float, default=0.995)
-    ppo.add_argument("--ent-coef", type=float, default=0.0)
-    ppo.add_argument("--net", type=int, nargs="+", default=[128, 128], help="hidden layer sizes (new models only)")
+    ppo.add_argument("--epochs", type=int, default=10, help="passes over each batch of experience")
+    sac = parser.add_argument_group("SAC")
+    sac.add_argument("--buffer-size", type=float, default=1e6, help="replay buffer size (transitions)")
+    sac.add_argument("--learning-starts", type=float,
+                     help="random-action steps before learning starts (default: 10000, or one batch with --init)")
+    sac.add_argument("--tau", type=float, default=0.005, help="target network update rate")
+    sac.add_argument("--train-freq", type=int, default=1, help="environment steps (per environment) between updates")
+    sac.add_argument("--gradient-steps", type=int, default=-1,
+                     help="updates after each --train-freq; -1: one per transition collected (default)")
     args = parser.parse_args()
 
+    if args.algo == "ppo" and args.ent_coef is not None:
+        try:
+            float(args.ent_coef)
+        except ValueError:
+            raise SystemExit("--ent-coef: PPO needs a number ('auto' is for SAC)") from None
     params = parse_params(args.param)
     if "test_environment" in params:
         raise SystemExit("Use --test-environment rather than --param test_environment=...")
-    initial = read_initial_model(args.init) if args.init else None
+    initial = read_initial_model(args.init, args.algo) if args.init else None
     maps = parse_test_environments(args.test_environment)
     layout = (observation_names(CONTROL, args.terrain_observations), action_names(CONTROL))
     use_selfplay = args.opponent == "selfplay"
     scripted_envs = args.scripted_envs if use_selfplay else args.envs
     if use_selfplay and not 0 <= scripted_envs < args.envs:
         raise SystemExit("--scripted-envs must leave at least one self-play environment")
-    name = args.name or f"{args.opponent}-{time.strftime('%Y%m%d-%H%M%S')}"
+    name = args.name or f"{args.algo}-{args.opponent}-{time.strftime('%Y%m%d-%H%M%S')}"
     run_dir = args.runs_dir / name
     if (run_dir / "model.zip").exists():
         raise SystemExit(f"{run_dir} already has a model; pick another --name")
@@ -249,7 +322,7 @@ def main() -> None:
     # colour, nor any one layout, belongs to one dog).
     env_maps = [maps[rank % len(maps)] for rank in range(args.envs)]
     players = [(rank // len(maps)) % 2 for rank in range(args.envs)]
-    print(f"Starting {args.envs} Unity players ({CONTROL}, {len(layout[0])} observations, "
+    print(f"Starting {args.envs} Unity players for {args.algo.upper()} ({CONTROL}, {len(layout[0])} observations, "
           f"{len(layout[1])} actions; {args.envs - scripted_envs} self-play, {scripted_envs} vs scripted"
           f"{'; ' + ', '.join(m for m in maps if m) if maps != [None] else ''}). Run folder: {run_dir}", flush=True)
     env = SubprocVecEnv([
@@ -257,17 +330,17 @@ def main() -> None:
                 rank >= scripted_envs, params, args.window, args.latest_ratio, args.seed, run_dir / "unity")
         for rank in range(args.envs)
     ])
-    hyperparameters = dict(
-        learning_rate=args.lr, n_steps=args.n_steps, batch_size=args.batch_size, n_epochs=args.epochs,
-        gamma=args.gamma, gae_lambda=0.95, clip_range=0.2, ent_coef=args.ent_coef,
-        tensorboard_log=str(run_dir), verbose=1,
-    )
+    hyperparameters = algorithm_settings(args, run_dir, continuing=initial is not None)
+    # One thread for the networks: the Unity players hold the other cores, and SAC's many small
+    # updates ran 25% slower with torch's default thread count (PPO is the same either way).
+    th.set_num_threads(1)
     try:
         if initial:
             model = initial_model(args.init, *initial, env, layout, args.seed, hyperparameters)
         else:
-            model = PPO("MlpPolicy", env, policy_kwargs=dict(net_arch=dict(pi=args.net, vf=args.net)),
-                        seed=args.seed, device="cpu", **hyperparameters)
+            activation = args.activation or DEFAULTS[args.algo]["activation"]
+            model = MODELS[args.algo]("MlpPolicy", env, policy_kwargs=policy_settings(args.algo, args.net, activation),
+                                      seed=args.seed, device="cpu", **hyperparameters)
     except BaseException:
         env.close()  # otherwise the Unity players keep the process from exiting
         raise
@@ -276,7 +349,9 @@ def main() -> None:
                               int(args.snapshot_every), DECISION_SECONDS[CONTROL], env_maps, layout)
     print(f"TensorBoard: .venv/bin/tensorboard --logdir {run_dir}", flush=True)
     try:
-        model.learn(total_timesteps=int(args.steps), callback=callback, tb_log_name="ppo")
+        # SAC counts its log interval in episodes, PPO in updates.
+        model.learn(total_timesteps=int(args.steps), callback=callback, tb_log_name=args.algo,
+                    log_interval=20 if args.algo == "sac" else 1)
     except KeyboardInterrupt:
         print("Stopping early.", flush=True)
     finally:

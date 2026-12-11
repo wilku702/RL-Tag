@@ -118,14 +118,17 @@ Examples (from `python/`):
 
 ## Training
 
-PPO from [Stable-Baselines3](https://stable-baselines3.readthedocs.io), in two stages (from `python/`).
-Training and evaluation use **steering mode only**; joints mode stays available in the environment.
+PPO or SAC from [Stable-Baselines3](https://stable-baselines3.readthedocs.io) (`--algo ppo|sac`,
+default PPO), in two stages (from `python/`). Training and evaluation use **steering mode only**;
+joints mode stays available in the environment. For a step-by-step guide to training with
+self-play and watching the dogs in Unity (PPO, SAC, or PPO against SAC), see
+[section 7 of the docs](docs/how-python-talks-to-unity.md#7-train-with-self-play-and-watch-the-dogs).
 
 ```sh
 # 1. Learn to chase and flee against the scripted dog
-.venv/bin/python -m dogtag.train --opponent scripted --steps 3e6 --name scripted
+.venv/bin/python -m dogtag.train --algo ppo --opponent scripted --steps 3e6 --name scripted
 # 2. Self-play, starting from stage 1
-.venv/bin/python -m dogtag.train --opponent selfplay --init runs/scripted/model.zip --steps 10e6 --name selfplay
+.venv/bin/python -m dogtag.train --algo ppo --opponent selfplay --init runs/scripted/model.zip --steps 10e6 --name selfplay
 # Or train across layouts, including the minecarts (environments take turns at the presets)
 .venv/bin/python -m dogtag.train --test-environment custom,rail_yards --steps 3e6 --name yards
 
@@ -139,9 +142,11 @@ Training and evaluation use **steering mode only**; joints mode stays available 
 - **One policy plays both roles.** Who is "it" is random each episode and the `is_it` observation
   says which role the dog has. The learner also alternates between Biscuit and Pepper across
   environments.
-- **The network** is a tanh MLP, 128 × 128 (`--net`), for the actor and for the critic: 38 → 4,
-  or 45 → 4 with `--terrain-observations`. `policy.npz` stores the observation and action names it
-  was trained with.
+- **The networks:** an actor (observations → 4 actions) and a critic, each an MLP with two hidden
+  layers of 128 (`--net`), 38 inputs or 45 with `--terrain-observations`. PPO has one critic that
+  values the observation, with tanh activations; SAC has two critics that value an observation and
+  an action together, with ReLU (`--activation` overrides either). `policy.npz` stores the actor
+  with its algorithm and the observation and action names it was trained with.
 - **Layout changes:** `--init` (and `dogtag.evaluate`) accept a model trained on another layout,
   such as one from before the bite action (37 → 3) or without terrain observations. The network
   is widened by name: new inputs start with zero weight and new actions at mean 0, so the dog
@@ -150,7 +155,7 @@ Training and evaluation use **steering mode only**; joints mode stays available 
   environments take turns at. With several, win rates are also logged per preset
   (`scripted/rail_yards/chaser_win_rate`, ...).
 - **Self-play** drives the opponent dog with snapshots of the learner, one every 200k steps. Each
-  episode faces the newest snapshot half the time and one of the 20 before it otherwise
+  episode faces the newest snapshot half the time and one of up to 19 older ones otherwise
   (`--snapshot-every`, `--window`, `--latest-ratio`). Two of the environments keep playing the
   scripted dog (`--scripted-envs`), which stops the pair drifting into habits that only work
   against each other and gives a fixed yardstick.
@@ -166,11 +171,38 @@ Training and evaluation use **steering mode only**; joints mode stays available 
 - **Output** in `runs/<name>/`: `model.zip` (SB3), `policy.npz` (the actor alone, for
   `dogtag.evaluate` or as an opponent), `checkpoints/`, `opponents/`, `config.json`, the TensorBoard
   log and each Unity player's log. Ctrl+C stops early and still saves.
-- **Speed:** each environment is its own headless player. On a 15-core M-series Mac: about 2,000
-  steps/s with the default 8 (`--envs`), 2,500 with 12.
+- **Speed:** each environment is its own headless player. On a 15-core M-series Mac with the
+  default 8 (`--envs`): PPO about 2,400 steps/s; SAC about 600 with one update per step collected
+  (the default), 1,600 with `--gradient-steps 1`.
 - **Rules** can be changed per run with `--param`, e.g. `--param num_obstacles=0` for an easier
   start, or `--param tag_ends_episode=0` (but then the logged win rates, which assume one role per
   episode, no longer mean much).
+
+### PPO against SAC
+
+Train one PPO dog and one SAC dog the same way, then let them play each other in both roles:
+
+```sh
+.venv/bin/python -m dogtag.train --algo ppo --opponent scripted --steps 3e6 --name ppo-scripted
+.venv/bin/python -m dogtag.train --algo ppo --opponent selfplay --init runs/ppo-scripted/model.zip --steps 10e6 --name ppo
+.venv/bin/python -m dogtag.train --algo sac --opponent scripted --steps 3e6 --name sac-scripted
+.venv/bin/python -m dogtag.train --algo sac --opponent selfplay --init runs/sac-scripted/model.zip --steps 10e6 --name sac
+
+.venv/bin/python -m dogtag.versus runs/ppo/policy.npz runs/sac/policy.npz --episodes 200 --output ppo_vs_sac.json
+```
+
+`dogtag.versus` plays every starting position twice: PPO chasing SAC, then SAC chasing PPO, with
+the same layout, spawns and starting chaser, so only the algorithm in each seat changes. It
+reports both matchups (how often the chaser tagged, and how fast), the games each won, and on how
+many starting positions each chased better, with a sign test to say whether the difference is
+more than chance. `--test-environment custom,rail_yards` repeats it on each layout.
+
+To keep the comparison fair, give both the same `--steps`, opponents, `--test-environment`,
+`--terrain-observations` and `--param` settings, and compare checkpoints at equal step counts
+(`checkpoints/model_<steps>.zip` also works with `dogtag.versus`). Training with a few `--seed`
+values per algorithm shows how much of the difference is luck. SAC makes one update per
+transition collected (`--gradient-steps -1`), so it learns more per step but runs slower than PPO
+in wall-clock time; `--gradient-steps 1` trades that the other way.
 
 ## Playing in the Editor
 
@@ -205,11 +237,12 @@ the sliding crates as they move.
 
 - `env.py` wraps `mlagents_envs.UnityEnvironment` into the two environment classes.
 - `layout.py`: the names of every observation and action, mirroring `DogAgent.cs`.
-- `train.py` / `evaluate.py`: PPO training and evaluation (see Training).
+- `train.py` / `evaluate.py` / `versus.py`: PPO and SAC training, evaluation, and policy-vs-policy
+  matches (see Training).
 - `wrappers.py`: `EpisodeOutcome` (who won each episode, by role) and `SelfPlay` (drives the
   opponent with a pool of past snapshots).
-- `policy.py`: `NumpyPolicy`, a trained PPO actor in numpy, used for self-play opponents and saved
-  as `policy.npz`; and the network widening for layout changes.
+- `policy.py`: `NumpyPolicy`, a trained PPO or SAC actor in numpy, used for self-play opponents and
+  matches and saved as `policy.npz`; and the network widening for layout changes.
 
 [`docs/how-python-talks-to-unity.md`](docs/how-python-talks-to-unity.md) explains the connection,
 every observation and action, and the network.

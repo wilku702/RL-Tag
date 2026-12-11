@@ -7,8 +7,9 @@ watch a policy (--render) or play against it yourself.
     .venv/bin/python -m dogtag.evaluate runs/selfplay/policy.npz --test-environment rail_yards
     .venv/bin/python -m dogtag.evaluate runs/selfplay/policy.npz --opponent keyboard --render
 
-The policy is a model.zip from dogtag.train or an exported policy.npz, in steering mode; whether
-it uses terrain observations is read from it. A policy from before the bite action is rewired to
+The policy is a model.zip from dogtag.train or an exported policy.npz, PPO or SAC, in steering
+mode; whether it uses terrain observations is read from it. To pit two trained policies against
+each other in both roles (PPO against SAC), dogtag.versus is the better tool. A policy from before the bite action is rewired to
 the current layout (it never bites). With --opponent keyboard you are Pepper: arrow keys, right
 Shift to sprint, right Ctrl to bite (click the Unity window first).
 """
@@ -86,7 +87,8 @@ def main() -> None:
     results: dict[str, list[tuple[bool, float]]] = {"chaser": [], "runner": []}
     bites = grips = steps = 0
     where = f" in {args.test_environment}" if args.test_environment else ""
-    print(f"{policy.name} (steering{', terrain observations' if terrain else ''}) vs {label}{where}, "
+    print(f"{policy.name} ({policy.algorithm.upper()}, steering{', terrain observations' if terrain else ''}) "
+          f"vs {label}{where}, "
           f"{args.episodes} episodes")
     for episode in range(args.episodes):
         obs, info = env.reset(seed=args.seed + episode)
