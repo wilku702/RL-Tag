@@ -18,8 +18,8 @@ passes over them; SAC keeps a replay buffer (--buffer-size), acts randomly for i
 --learning-starts steps, then makes --gradient-steps updates after every step of the environments.
 
 --test-environment picks Unity's layout presets (custom, empty, obstacles, mud, platform, gate,
-rail_yards); with several, the environments take turns. Only rail_yards has the minecarts that the
-bite action grabs. --terrain-observations adds the 7 terrain observations (45 inputs instead of 38).
+rail_yards, closed_yards); with several, the environments take turns. Only rail_yards and
+closed_yards have the minecarts that the bite action grabs. --terrain-observations adds the 10 terrain observations (48 inputs instead of 38).
 
 --init continues from a saved model.zip of the same algorithm. If it was trained on another
 observation or action layout (before the bite action, or without terrain observations), its
@@ -37,7 +37,7 @@ Unity player logs. Logged per opponent and role over each pairing's last 200 epi
 "<opponent>/<role>_win_rate" (the chaser wins by tagging, the runner by lasting until the time-out)
 and "<opponent>/<role>_seconds" (episode length: time to tag, or time survived); with several test
 environments also "<opponent>/<test environment>/<role>_win_rate". "bite/bite_rate" is how often the
-dog bites, "bite/grip_rate" how often it holds a minecart (rail_yards only). Ctrl+C stops training
+dog bites, "bite/grip_rate" how often it holds a minecart (rail_yards and closed_yards only). Ctrl+C stops training
 and still saves the model.
 """
 
@@ -60,7 +60,7 @@ from stable_baselines3.common.vec_env import SubprocVecEnv
 from threadpoolctl import threadpool_limits
 
 from .env import PROJECT_ROOT, DogTagEnv
-from .layout import DECISION_SECONDS, TEST_ENVIRONMENTS, action_names, guess_names, observation_names
+from .layout import CART_ENVIRONMENTS, DECISION_SECONDS, TEST_ENVIRONMENTS, action_names, guess_names, observation_names
 from .policy import ALGORITHMS, NumpyPolicy, layout_changes, load_sb3, sb3_algorithm, transfer_sb3
 from .wrappers import EpisodeOutcome, SelfPlay
 
@@ -105,7 +105,7 @@ class DogTagCallback(BaseCallback):
         self.step_seconds = step_seconds
         self.layout = layout
         self.by_environment = len(set(test_environments)) > 1
-        self.yards = np.array([e == "rail_yards" for e in test_environments])
+        self.yards = np.array([e in CART_ENVIRONMENTS for e in test_environments])
         self._games: dict[str, deque] = defaultdict(lambda: deque(maxlen=200))
         self._bites: list[float] = []
         self._grips: list[float] = []
@@ -256,7 +256,7 @@ def main() -> None:
                         help=f"Unity layout preset(s), shared out across the environments: {', '.join(TEST_ENVIRONMENTS)} "
                              "(default: Unity's own setting, custom in the shipped scene)")
     parser.add_argument("--terrain-observations", action="store_true",
-                        help="add the 7 terrain observations (45 inputs instead of 38)")
+                        help="add the 10 terrain observations (48 inputs instead of 38)")
     parser.add_argument("--steps", type=float, default=3e6, help="environment steps to train for")
     parser.add_argument("--envs", type=int, default=8, help="parallel Unity players")
     parser.add_argument("--name", help="run name (default: <algo>-<opponent>-<date>-<time>)")

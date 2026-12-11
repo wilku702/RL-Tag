@@ -8,7 +8,7 @@ environments.
     env = gym.make("DogTagJoints-v0")    # leg joint control
     env = gym.make("DogTag-v0", opponent=dogtag.NumpyPolicy.load("runs/selfplay/policy.npz"))
     env = gym.make("DogTag-v0", test_environment="rail_yards")   # minecarts to bite
-    env = gym.make("DogTag-v0", terrain_observations=True)      # 45 observations instead of 38
+    env = gym.make("DogTag-v0", terrain_observations=True)      # 48 observations instead of 38
 """
 
 from gymnasium.envs.registration import register

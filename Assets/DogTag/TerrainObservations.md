@@ -15,7 +15,7 @@ change existing sensors. Restart Play or rebuild/relaunch a player to change for
 | Format | Observation count | Continuous actions |
 | --- | --- | --- |
 | Steering, switch OFF | 38 | 4: move, turn, sprint, bite |
-| Steering, switch ON | 45 | The same 4 actions |
+| Steering, switch ON | 48 | The same 4 actions |
 | Joints, either setting | 73 | 21 joint actions, then bite |
 
 Every map includes `biting_crate` at index 37 and a final `bite` action. There is no
@@ -24,7 +24,9 @@ capability switch. Only Rail Yards shows carts and tracks; elsewhere bite is a n
 Existing Python code matches the base format; extended terrain sensing remains opt-in.
 
 Indices below are zero-based. The first 38 steering values retain their existing order
-and meaning. Seven additional scalar float observations are appended:
+and meaning. Ten additional scalar float observations are appended (the last three, the
+minecart handle, were added later; models trained on the earlier 45-value format can be
+widened onto this one with `dogtag.train --init`):
 
 | Index | Proposed Python name | Definition | Range |
 | --- | --- | --- | --- |
@@ -35,6 +37,13 @@ and meaning. Seven additional scalar float observations are appended:
 | 42 | mud_left_front | Distance to mud boundary at -45 degrees / 5 metres | [0, 1] |
 | 43 | mud_front | Distance to mud boundary straight ahead / 5 metres | [0, 1] |
 | 44 | mud_right_front | Distance to mud boundary at +45 degrees / 5 metres | [0, 1] |
+| 45 | cart_handle_x | Direction to the nearest minecart handle on the ground plane, unit vector in the dog's heading frame (x right); 0 without minecarts | [-1, 1] |
+| 46 | cart_handle_z | The same, z forward | [-1, 1] |
+| 47 | cart_handle_distance | Ground-plane distance to that handle / 10 metres, at most 1; 1 without minecarts | [0, 1] |
+
+The handle is the grip point biting uses (`RailYard.SetBite`), from any minecart in the
+Rail Yards or Closed Yards layout, held or not. Like the mud queries it is a map lookup:
+walls do not hide it.
 
 Mud directions are relative to the dog's horizontal heading. Zero is inside a patch;
 one is no patch within range (or exactly at the range boundary). A patch four metres

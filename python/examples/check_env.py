@@ -1,5 +1,5 @@
 """Runs Gymnasium's and PettingZoo's API checkers against the environments, in each observation
-format: steering (38), steering with terrain observations in the rail yards (45) and joints (73).
+format: steering (38), steering with terrain observations in the rail yards (48) and joints (73).
 
     .venv/bin/python examples/check_env.py
 """

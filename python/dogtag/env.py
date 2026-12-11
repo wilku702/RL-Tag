@@ -78,7 +78,7 @@ class DogTagUnity:
 
     ``controllers`` says who drives each dog: "remote" (Python) or a heuristic inside Unity
     ("scripted", "idle", "keyboard"). ``terrain`` selects the steering format with terrain
-    observations (45 values instead of 38). Both environment classes are thin views over this.
+    observations (48 values instead of 38). Both environment classes are thin views over this.
     """
 
     def __init__(
@@ -279,12 +279,12 @@ class DogTagEnv(gym.Env):
         params: environment parameters such as {"arena_size": 15, "num_obstacles": 0}; see README.
         timeout: seconds to wait for Unity to start.
         log_dir: where the player writes its log (default: a temporary directory).
-        terrain_observations: steering only. Adds 7 observations (mud, elevation, vertical speed),
-            45 in all. Launched players are started in the matching format; in the Editor, set it
+        terrain_observations: steering only. Adds 10 observations (mud, elevation, vertical speed,
+            the nearest minecart handle), 48 in all. Launched players are started in the matching format; in the Editor, set it
             on the DogTag Environment object.
         test_environment: one of dogtag.TEST_ENVIRONMENTS: "custom" (the configurable rules),
-            "empty", "obstacles", "mud", "platform", "gate" or "rail_yards" (the minecarts the
-            bite action grabs). The presets need steering. Default: whatever Unity is set to,
+            "empty", "obstacles", "mud", "platform", "gate", "rail_yards" (the minecarts the
+            bite action grabs) or "closed_yards" (four rooms joined by the tracks and two bridges). The presets need steering. Default: whatever Unity is set to,
             which is "custom" in the shipped scenes. The same as params={"test_environment": ...}.
 
     Observations and actions are described in dogtag.layout. ``info`` has ``is_it``, ``distance``

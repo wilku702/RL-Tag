@@ -47,7 +47,7 @@ namespace DogTag.EditorTools
                 Require(!legacy.UsesTerrainObservations && extended.UsesTerrainObservations,
                     "Each dog captures its format at creation");
                 Require(legacy.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 38 &&
-                    extended.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 45,
+                    extended.GetComponent<BehaviorParameters>().BrainParameters.VectorObservationSize == 48,
                     "Behavior declarations match legacy and terrain sizes");
                 legacy.Body.Place(new Vector3(-5.8f, 0f, 0f), 0f);
                 extended.Body.Place(Vector3.zero, 90f);
@@ -59,7 +59,7 @@ namespace DogTag.EditorTools
                 var newValues = Capture(legacy);
                 Debug.Log($"Mud observation pose={legacy.Body.Position}, onMud={newValues[38]}, " +
                     $"distances={newValues[42]},{newValues[43]},{newValues[44]}");
-                Require(newValues.Length == 45, "Terrain format sends exactly 45 values");
+                Require(newValues.Length == 48, "Terrain format sends exactly 48 values");
                 for (var i = 0; i < oldValues.Length; i++)
                     Require(Mathf.Abs(oldValues[i] - newValues[i]) < 1e-6f, "Legacy prefix preserved at index " + i);
                 Require(newValues[38] == 1f && newValues[42] == 0f && newValues[43] == 0f && newValues[44] == 0f,
@@ -70,6 +70,8 @@ namespace DogTag.EditorTools
                 Near(values[39], 0f, "Flat-ground elevation is zero");
                 Near(values[43], 0.8f, "Forward mud entry is 4 m, normalized by 5 m");
                 Near(values[42], 1f, "Left diagonal reports no mud in range");
+                Require(values[45] == 0f && values[46] == 0f && values[47] == 1f,
+                    "Without minecarts the handle direction is zero and its distance 1");
                 Near(values[44], 1f, "Right diagonal reports no mud in range");
                 extended.Body.Place(new Vector3(0f, arena.Terrain.PlatformHeight, 0f), 90f);
                 extended.Body.Torso.linearVelocity = Vector3.up * 4f;
@@ -101,7 +103,7 @@ namespace DogTag.EditorTools
                 Near(arena.Terrain.DistanceToMud(arena.Center, Vector3.right, 5f), 4f,
                     "Mud query follows translated arena");
                 env.includeTerrainObservations = false;
-                Require(extended.UsesTerrainObservations && Capture(extended).Length == 45,
+                Require(extended.UsesTerrainObservations && Capture(extended).Length == 48,
                     "Inspector changes do not alter an existing dog's schema");
                 legacy.ConfigureTerrainObservations(false);
                 Require(Capture(legacy).Length == 38 &&

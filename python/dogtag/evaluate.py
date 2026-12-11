@@ -23,7 +23,7 @@ import numpy as np
 from threadpoolctl import threadpool_limits
 
 from .env import UNITY_OPPONENTS, DogTagEnv
-from .layout import DECISION_SECONDS, TEST_ENVIRONMENTS, action_names, observation_names
+from .layout import CART_ENVIRONMENTS, DECISION_SECONDS, TEST_ENVIRONMENTS, action_names, observation_names
 from .policy import NumpyPolicy, layout_changes
 from .train import CONTROL, parse_params
 from .wrappers import EpisodeOutcome
@@ -114,7 +114,7 @@ def main() -> None:
             timing = f", in {np.mean(wins):.1f} s on average" if role == "chaser" and wins else ""
             print(f"As {role}: {goal} in {len(wins)}/{len(games)} episodes ({len(wins) / len(games):.0%}){timing}")
     print(f"Bit in {bites / steps:.0%} of its decisions and held a minecart in {grips / steps:.0%}"
-          f"{'' if args.test_environment == 'rail_yards' else ' (minecarts are only in rail_yards)'}.")
+          f"{'' if args.test_environment in CART_ENVIRONMENTS else ' (minecarts are only in rail_yards and closed_yards)'}.")
 
 
 if __name__ == "__main__":

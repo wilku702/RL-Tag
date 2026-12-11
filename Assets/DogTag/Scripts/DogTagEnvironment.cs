@@ -115,12 +115,12 @@ namespace DogTag
         GUIStyle m_StaminaNameStyle;
         GUIStyle m_StaminaStatusStyle;
         bool m_RestartTestRequested;
-        static readonly string[] s_TestNames = { "Empty", "Obstacles", "Mud", "Platform", "Gate", "Rail Yards" };
+        static readonly string[] s_TestNames = { "Empty", "Obstacles", "Mud", "Platform", "Gate", "Rail Yards", "Closed Yards" };
 
         public TestEnvironment ResolveTestEnvironment(EnvironmentParameters parameters)
         {
             return parameters == null ? testEnvironment : (TestEnvironment)Mathf.Clamp(
-                Mathf.RoundToInt(parameters.GetWithDefault("test_environment", (float)testEnvironment)), 0, (int)TestEnvironment.RailYards);
+                Mathf.RoundToInt(parameters.GetWithDefault("test_environment", (float)testEnvironment)), 0, (int)TestEnvironment.ClosedYards);
         }
 
         public int ResolveTestSeed(EnvironmentParameters parameters)

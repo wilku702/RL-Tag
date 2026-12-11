@@ -88,8 +88,15 @@ namespace DogTag
             new Vector3(-.13f, 0f, -.19f), new Vector3(.13f, 0f, .19f),
             new Vector3(-.12f, 0f, -.04f), new Vector3(.12f, 0f, .04f)
         };
-        RailYard m_UpperLeftYard;
-        RailYard m_LowerRightYard;
+        // Closed Yards: the open cross between the four rooms, clear of the tracks and bridges.
+        static readonly Vector3[] k_ClosedYardObstacleSlots =
+        {
+            new Vector3(0f, 0f, -.19f), new Vector3(0f, 0f, .19f),
+            new Vector3(-.16f, 0f, 0f), new Vector3(.16f, 0f, 0f)
+        };
+        // Upper-left and lower-right yards of each style, built the first time a layout needs them.
+        readonly Dictionary<RailYard.Style, RailYard[]> m_Yards = new Dictionary<RailYard.Style, RailYard[]>();
+        RailYard[] m_ActiveYards = new RailYard[0];
         PhysicsMaterial m_FenceMaterial;
         readonly bool[] m_Fallen = new bool[2];
         System.Random m_Random;
@@ -106,28 +113,59 @@ namespace DogTag
         float m_GateWidth;
 
         public bool IsGateBody(Rigidbody body) => body != null && body == m_GateBody;
-        public bool RailYardsActive => m_UpperLeftYard != null && m_UpperLeftYard.Active;
+        /// <summary>True in the Rail Yards and Closed Yards test environments.</summary>
+        public bool RailYardsActive => m_ActiveYards.Length > 0;
+        /// <summary>Dogs need gravity and ramp support: the terrain platform or the yards' bridges.</summary>
+        bool TerrainMovement => Rules.platformEnabled || (RailYardsActive && m_ActiveYards[0].HasBridge);
 
-        public bool IsRailCrate(Rigidbody body) => RailYardsActive &&
-            (m_UpperLeftYard.IsCrate(body) || m_LowerRightYard.IsCrate(body));
+        /// <summary>Which rail yards a test environment has, if any.</summary>
+        static RailYard.Style? YardStyle(TestEnvironment environment) =>
+            environment == TestEnvironment.RailYards ? RailYard.Style.Classic :
+            environment == TestEnvironment.ClosedYards ? RailYard.Style.Closed : (RailYard.Style?)null;
+
+        /// <summary>The minecart handle nearest to <paramref name="from"/>, if the layout has minecarts.</summary>
+        public bool NearestCartHandle(Vector3 from, out Vector3 handle)
+        {
+            handle = Vector3.zero;
+            var distanceSquared = float.PositiveInfinity;
+            foreach (var yard in m_ActiveYards)
+                yard.NearestHandle(from, ref handle, ref distanceSquared);
+            return !float.IsPositiveInfinity(distanceSquared);
+        }
+
+        public bool IsRailCrate(Rigidbody body)
+        {
+            foreach (var yard in m_ActiveYards)
+                if (yard.IsCrate(body)) return true;
+            return false;
+        }
 
         public void SetCrateBite(DogBody dog, bool requested)
         {
-            if (m_UpperLeftYard == null)
+            if (m_Yards.Count == 0)
             {
                 dog.SetBite(false);
                 return;
             }
-            requested &= RailYardsActive;
-            m_UpperLeftYard.SetBite(dog, requested);
-            m_LowerRightYard.SetBite(dog, requested);
+            // Inactive yards only release (their carts were reset when they were switched off).
+            foreach (var yards in m_Yards.Values)
+                foreach (var yard in yards)
+                    yard.SetBite(dog, requested && yard.Active);
         }
 
-        bool NearRailYards(Vector3 local, float clearance) => RailYardsActive &&
-            (m_UpperLeftYard.Overlaps(local, clearance) || m_LowerRightYard.Overlaps(local, clearance));
+        bool NearRailYards(Vector3 local, float clearance)
+        {
+            foreach (var yard in m_ActiveYards)
+                if (yard.Overlaps(local, clearance)) return true;
+            return false;
+        }
 
-        bool RailYardsBlockSpawn(Vector3 local) => RailYardsActive &&
-            (m_UpperLeftYard.BlocksSpawn(local, .45f) || m_LowerRightYard.BlocksSpawn(local, .45f));
+        bool RailYardsBlockSpawn(Vector3 local)
+        {
+            foreach (var yard in m_ActiveYards)
+                if (yard.BlocksSpawn(local, .45f)) return true;
+            return false;
+        }
 
         public void Build(DogTagEnvironment env, int index, int seed)
         {
@@ -165,7 +203,7 @@ namespace DogTag
                 dog.transform.SetParent(transform, false);
                 var body = dog.AddComponent<DogBody>();
                 body.Build(ControlMode.Steering, env.dogs[i], null, FloorY);
-                body.ConfigureTerrainMovement(Rules.platformEnabled);
+                body.ConfigureTerrainMovement(TerrainMovement);
                 var toOther = spawns[1 - i] - spawns[i];
                 body.Place(transform.TransformPoint(spawns[i]), named ? (i == 0 ? yaw0 : yaw1) :
                     Mathf.Atan2(toOther.x, toOther.z) * Mathf.Rad2Deg);
@@ -200,8 +238,6 @@ namespace DogTag
             };
             BuildDivider(fenceMaterial);
             m_FenceMaterial = fenceMaterial;
-            if (CurrentTestEnvironment == TestEnvironment.RailYards)
-                BuildRailYards();
             ConfigureTerrain();
 
             m_Floor = Shapes.Part(PrimitiveType.Cube, transform, "Floor", Vector3.zero, Vector3.zero, Vector3.one, k_Grass);
@@ -227,7 +263,7 @@ namespace DogTag
                 o.crateCollider.sharedMaterial = fenceMaterial;
 
                 o.bush = Shapes.Pivot(o.root, "Bush", Vector3.zero);
-                if (m_UpperLeftYard != null)
+                if (RailYardsActive)
                     BuildTreeVisual(o);
                 o.bushVisual = Shapes.Pivot(o.bush, "Bush Visual", Vector3.zero);
                 Shapes.Part(PrimitiveType.Sphere, o.bushVisual, "Leaves", new Vector3(0f, 0.5f, 0f), Vector3.zero, new Vector3(2f, 1.25f, 2f), k_Bush);
@@ -353,10 +389,14 @@ namespace DogTag
                 offset.sqrMagnitude <= (m_GateWidth + clearance) * (m_GateWidth + clearance);
         }
 
-        void BuildRailYards()
+        void BuildRailYards(RailYard.Style style)
         {
-            m_UpperLeftYard = new RailYard(transform, m_FenceMaterial, "Upper Left Rail Yard", oppositeCorner: false);
-            m_LowerRightYard = new RailYard(transform, m_FenceMaterial, "Lower Right Rail Yard", oppositeCorner: true);
+            var prefix = style == RailYard.Style.Closed ? "Closed " : "";
+            m_Yards[style] = new[]
+            {
+                new RailYard(transform, m_FenceMaterial, prefix + "Upper Left Rail Yard", oppositeCorner: false, style),
+                new RailYard(transform, m_FenceMaterial, prefix + "Lower Right Rail Yard", oppositeCorner: true, style)
+            };
         }
 
         static void BuildTreeVisual(Obstacle obstacle)
@@ -373,16 +413,20 @@ namespace DogTag
 
         void ConfigureTerrain()
         {
-            if (CurrentTestEnvironment == TestEnvironment.RailYards && m_UpperLeftYard == null && m_FenceMaterial != null)
-                BuildRailYards();
-            if (m_UpperLeftYard != null)
+            var style = YardStyle(CurrentTestEnvironment);
+            if (style.HasValue && !m_Yards.ContainsKey(style.Value) && m_FenceMaterial != null)
+                BuildRailYards(style.Value);
+            m_ActiveYards = new RailYard[0];
+            foreach (var pair in m_Yards)
             {
-                var active = CurrentTestEnvironment == TestEnvironment.RailYards;
-                m_UpperLeftYard.SetActive(active);
-                m_LowerRightYard.SetActive(active);
-                // Layout resets carts and releases grips even when switching yards off.
-                m_UpperLeftYard.Layout(Rules.arenaSize);
-                m_LowerRightYard.Layout(Rules.arenaSize);
+                var active = pair.Key == style;
+                foreach (var yard in pair.Value)
+                {
+                    yard.SetActive(active);
+                    // Layout resets carts and releases grips even when switching yards off.
+                    yard.Layout(Rules.arenaSize);
+                }
+                if (active) m_ActiveYards = pair.Value;
             }
             var steering = Env.Mode == ControlMode.Steering;
             Terrain.Configure(Rules.arenaSize, (steering || Rules.gateLayout) && Rules.mudEnabled,
@@ -443,7 +487,7 @@ namespace DogTag
                 Rules.randomizeIt ? m_Random.Next(2) : EpisodeCount % 2;
             for (var i = 0; i < 2; i++)
             {
-                Dogs[i].Body.ConfigureTerrainMovement(Rules.platformEnabled);
+                Dogs[i].Body.ConfigureTerrainMovement(TerrainMovement);
                 Dogs[i].ResetState(i == ItIndex);
                 Dogs[i].Body.uprightAssist = Rules.uprightAssist;
                 m_Fallen[i] = false;
@@ -519,14 +563,16 @@ namespace DogTag
                     }
                 }
             }
-            if (RailYardsActive && Rules.obstacleCount == k_RailYardObstacleSlots.Length && placed.Count != Rules.obstacleCount)
+            var slots = RailYardsActive && m_ActiveYards[0].YardStyle == RailYard.Style.Closed
+                ? k_ClosedYardObstacleSlots : k_RailYardObstacleSlots;
+            if (RailYardsActive && Rules.obstacleCount == slots.Length && placed.Count != Rules.obstacleCount)
             {
                 placed.Clear();
                 var width = Mathf.Min(Rules.arenaSize * .04f, .8f);
-                for (var i = 0; i < k_RailYardObstacleSlots.Length; i++)
+                for (var i = 0; i < slots.Length; i++)
                 {
                     var obstacle = m_Obstacles[i];
-                    var position = k_RailYardObstacleSlots[i] * Rules.arenaSize;
+                    var position = slots[i] * Rules.arenaSize;
                     obstacle.crate.gameObject.SetActive(i % 2 == 0);
                     obstacle.bush.gameObject.SetActive(i % 2 != 0);
                     obstacle.root.localPosition = position;
@@ -611,10 +657,9 @@ namespace DogTag
                 return;
             }
             var dt = Time.fixedDeltaTime;
-            if (RailYardsActive)
+            foreach (var yard in m_ActiveYards)
             {
-                m_UpperLeftYard.Step(dt);
-                m_LowerRightYard.Step(dt);
+                yard.Step(dt);
             }
             EpisodeStep++;
             foreach (var dog in Dogs)

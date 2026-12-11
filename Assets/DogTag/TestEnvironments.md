@@ -35,6 +35,7 @@ are required. Custom remains the default and preserves the original Rules config
 | Platform | Test Obstacle Count | on | on |
 | Gate | Test Obstacle Count | four patches | side bridge + pushable gate/divider |
 | Rail Yards | Test Obstacle Count | off | center bridge + minecarts and tracks |
+| Closed Yards | Test Obstacle Count | off | a fenced room per corner; top and bottom tracks enter the rooms beside them through each room's only doorway; bridges over the fences join the left rooms and the right rooms |
 
 The first four stages are cumulative; Gate and Rail Yards are separate layouts. All six named
 profiles use the same deterministic seed/reset rules. Arena size, time limit, speed advantage, stamina, rewards,
@@ -66,7 +67,8 @@ even with the same seed. Crowded Custom configurations may place fewer obstacles
 
 Unity environment parameter overrides are available without changes to Python files:
 
-- test_environment: 0 Custom, 1 Empty, 2 Obstacles, 3 Mud, 4 Platform, 5 Gate, 6 Rail Yards.
+- test_environment: 0 Custom, 1 Empty, 2 Obstacles, 3 Mud, 4 Platform, 5 Gate, 6 Rail Yards,
+  7 Closed Yards (`Scenes/DogTagClosedYards.unity` opens with it selected).
 - test_seed: explicit case seed. Otherwise Python reset's existing seed parameter is used;
   without either parameter, the Inspector Test Seed is used.
 - test_chaser: 0 first dog, 1 second dog.

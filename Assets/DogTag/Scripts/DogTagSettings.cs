@@ -13,7 +13,11 @@ namespace DogTag
         Mud,
         Platform,
         Gate,
-        RailYards
+        RailYards,
+        /// <summary>Four fenced rooms, one per corner, without Rail Yards' vertical tracks or centre
+        /// bridge. The top and bottom tracks enter the two rooms beside them through the only gap in
+        /// each fence; a bridge over the fences links the two left rooms, another the two right ones.</summary>
+        ClosedYards
     }
 
     public enum TestChaser
@@ -125,11 +129,11 @@ namespace DogTag
 
         [Tooltip("[survival_reward] Spread over the whole episode: the runner earns it and the " +
             "chaser loses it, a little every step.")]
-        public float survivalReward = 1f;
+        public float survivalReward = 2f;
 
         [Tooltip("[distance_reward] Zero-sum shaping per metre the chaser closes (runner gets the " +
             "negative). 0 turns it off.")]
-        public float distanceReward = 0.02f;
+        public float distanceReward = 0.01f;
 
         [Tooltip("[fall_penalty] Joints mode: penalty for the dog whose torso falls over.")]
         public float fallPenalty = 0.5f;

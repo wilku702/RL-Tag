@@ -34,8 +34,8 @@ namespace DogTag
         [Header("Steering")]
         public float runSpeed = 4.5f;
         public float sprintSpeed = 7f;
-        [Tooltip("Fraction of the forward speed available when walking backwards.")]
-        public float backwardFactor = 0.5f;
+        [Tooltip("Fraction of the forward speed available when walking backwards (1: the same speed).")]
+        public float backwardFactor = 1f;
         [Tooltip("Degrees per second at full turn input.")]
         public float turnSpeed = 220f;
         [Tooltip("m/s² the body uses to reach the commanded velocity.")]

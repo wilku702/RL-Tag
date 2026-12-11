@@ -21,20 +21,25 @@ only along their marked tracks. The `biting_crate` observation indicates a succe
 The rail yards are the **Rail Yards** test environment (`test_environment="rail_yards"` from
 Python, or Test Environment on the DogTag Environment object); everywhere else `bite` does nothing.
 `DogTag.unity` otherwise runs the Custom layout (gate, side bridge, 4 obstacles); `DogTagV2.unity`
-keeps its terrain scenario configuration. See `Assets/DogTag/TestEnvironments.md` for all presets.
+keeps its terrain scenario configuration. **Closed Yards** (`test_environment="closed_yards"`, and
+the scene `DogTagClosedYards.unity`) has a fenced room in each corner. The top and bottom tracks
+run through a doorway in each room's inner wall, linking the two top rooms and the two bottom
+rooms; each track's minecart starts between the doorways. A bridge over the walls links the two
+left rooms, another the two right rooms. There are no vertical tracks and no centre bridge. See `Assets/DogTag/TestEnvironments.md` for all presets.
 The chaser tags by getting within 1.1 m (centre to centre). By default a tag ends the episode; with
 `tag_ends_episode=0` roles swap instead and the new chaser is frozen for 2 s. Episodes last 60 s in
 `DogTag.unity` and 30 s in `DogTagV2.unity` (`episode_seconds`).
 
-Rewards are zero-sum: ±1 for a tag, the runner earns 1 spread over the episode for surviving (the
-chaser loses it), plus a small shaping term for distance closed (`distance_reward`, 0.02/m).
+Rewards are zero-sum: ±1 for a tag, the runner earns 2 spread over the episode for surviving (the
+chaser loses it; `survival_reward`), plus a small shaping term for distance closed
+(`distance_reward`, 0.01/m).
 
 ### Two control modes (fixed when Unity starts)
 
 | | `steering` | `joints` |
 |---|---|---|
 | Actions | 4: move, turn, sprint, bite | 22: joint controls, yaw assist, bite |
-| Observations | 38, or 45 with terrain observations (mud, elevation) | 73 (38 + torso orientation, joint angles, strengths, foot contacts) |
+| Observations | 38, or 48 with terrain observations (mud, elevation, nearest minecart handle) | 73 (38 + torso orientation, joint angles, strengths, foot contacts) |
 | Body | planar rigidbody, legs animated | articulated ragdoll (ConfigurableJoints), Puppo/Huggy style |
 | Decision every | 5 physics steps (0.1 s) | 3 physics steps (0.06 s) |
 
@@ -73,7 +78,7 @@ env = gym.make("DogTag-v0", render_mode="human")          # watch in a window at
 env = gym.make("DogTag-v0", opponent=my_policy)           # opponent(obs) -> action, e.g. self-play
 env = gym.make("DogTag-v0", params={"arena_size": 12, "num_obstacles": 0})
 env = gym.make("DogTag-v0", test_environment="rail_yards")   # a preset; only this one has minecarts
-env = gym.make("DogTag-v0", terrain_observations=True)      # 45 observations instead of 38
+env = gym.make("DogTag-v0", terrain_observations=True)      # 48 observations instead of 38
 obs, info = env.reset(seed=0)
 obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 # info: {"is_it": bool, "distance": metres, "biting": holding a minecart,
@@ -89,8 +94,8 @@ both = dogtag.DogTagParallelEnv(control="steering")      # PettingZoo: agents "d
   Play). Unity then uses the inspector settings: tick **Heuristic Only** on the dog Python should
   not drive, and match `terrain_observations` to **Include Terrain Observations** (on in
   `DogTagV2.unity`). A mismatch stops at the first reset with a message saying which to change.
-- `test_environment`: `"custom"`, `"empty"`, `"obstacles"`, `"mud"`, `"platform"`, `"gate"` or
-  `"rail_yards"` (`dogtag.TEST_ENVIRONMENTS`). The presets need steering mode and use Unity's Test
+- `test_environment`: `"custom"`, `"empty"`, `"obstacles"`, `"mud"`, `"platform"`, `"gate"`,
+  `"rail_yards"` or `"closed_yards"` (`dogtag.TEST_ENVIRONMENTS`). The presets need steering mode and use Unity's Test
   Obstacle Count rather than `num_obstacles`. Their layout follows the reset seed, and Python picks
   who is "it" at random each episode (Unity would always pick the same dog); pin it with
   `test_chaser` (0 or 1). By default Unity's own setting applies (Custom in both scenes).
@@ -143,7 +148,7 @@ self-play and watching the dogs in Unity (PPO, SAC, or PPO against SAC), see
   says which role the dog has. The learner also alternates between Biscuit and Pepper across
   environments.
 - **The networks:** an actor (observations → 4 actions) and a critic, each an MLP with two hidden
-  layers of 128 (`--net`), 38 inputs or 45 with `--terrain-observations`. PPO has one critic that
+  layers of 128 (`--net`), 38 inputs or 48 with `--terrain-observations`. PPO has one critic that
   values the observation, with tanh activations; SAC has two critics that value an observation and
   an action together, with ReLU (`--activation` overrides either). `policy.npz` stores the actor
   with its algorithm and the observation and action names it was trained with.

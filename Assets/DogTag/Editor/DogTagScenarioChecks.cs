@@ -257,8 +257,11 @@ namespace DogTag.EditorTools
             Require(observations.Length == 38 && observations[37] == 1f,
                 "Rail yard sensor emits successful bite observation at index 37");
             arena.Dogs[0].ConfigureTerrainObservations(true);
-            Require(DogTagObservationChecks.Capture(arena.Dogs[0]).Length == 45,
-                "Rail yards with terrain sensing emit 45 observations");
+            var terrain = DogTagObservationChecks.Capture(arena.Dogs[0]);
+            Require(terrain.Length == 48, "Rail yards with terrain sensing emit 48 observations");
+            // The dog was placed with its mouth on the handle, 0.73 m straight ahead of its body.
+            Require(Mathf.Abs(terrain[45]) < 0.05f && terrain[46] > 0.99f && Mathf.Abs(terrain[47] - 0.073f) < 0.01f,
+                $"Handle observation points ahead at the bitten handle, 0.73 m away ({terrain[45]}, {terrain[46]}, {terrain[47]})");
             arena.Dogs[0].ConfigureTerrainObservations(false);
             SendBite(arena.Dogs[0], 0.5f);
             Require(!dog.IsBiting, "Bite at threshold releases grip");

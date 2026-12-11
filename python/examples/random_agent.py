@@ -23,7 +23,7 @@ def main() -> None:
     parser.add_argument("--render", action="store_true", help="watch in a window at real time")
     parser.add_argument("--editor", action="store_true", help="connect to the Unity Editor instead of the build")
     parser.add_argument("--test-environment", choices=dogtag.TEST_ENVIRONMENTS, help="Unity layout preset")
-    parser.add_argument("--terrain-observations", action="store_true", help="steering only: 45 observations")
+    parser.add_argument("--terrain-observations", action="store_true", help="steering only: 48 observations")
     args = parser.parse_args()
 
     env = gym.make(

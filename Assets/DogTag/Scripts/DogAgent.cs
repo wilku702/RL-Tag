@@ -45,10 +45,13 @@ namespace DogTag
     ///  40    opponent torso height minus own torso height / arena size
     ///  41    own vertical velocity / 8 m/s
     ///  42-44 ground-map distance to mud at -45, 0, +45 degrees / 5 m (1 = no hit in range)
+    ///  45-46 direction to the nearest minecart handle (x, z), a unit vector; 0, 0 without minecarts
+    ///  47    distance to that handle / 10 m, at most 1 (1 without minecarts)
     /// </code>
     /// Actions (continuous, [-1, 1]):
     /// <code>
-    /// Steering: 0 move, 1 turn, 2 sprint (&gt; 0), 3 bite (&gt; 0.5)
+    /// Steering: 0 move (backwards as fast as forwards), 1 turn, 2 sprint (&gt; 0, either direction),
+    /// 3 bite (&gt; 0.5)
     /// Joints:   see <see cref="DogBody.ActuateJoints"/> (21 values), then bite
     /// </code>
     /// </summary>
@@ -58,8 +61,9 @@ namespace DogTag
         public const int SharedObservationSize = 22 + RayCount;
         public const int JointObservationSize = 3 + 3 + 1 + DogBody.JointAxisCount + DogBody.SegmentCount * 2;
         public const int SteeringActionSize = 4;
-        public const int TerrainObservationSize = 7;
+        public const int TerrainObservationSize = 10;
         public const float MudObservationRange = 5f;
+        public const float HandleObservationRange = 10f;
         const float k_SpeedScale = 1f / 8f;
         const float k_RayHeight = 0.5f;
 
@@ -225,6 +229,22 @@ namespace DogTag
                     sensor.AddObservation(Arena.Terrain.DistanceToMud(Body.Position, direction, MudObservationRange) /
                         MudObservationRange);
                 }
+                if (Arena.NearestCartHandle(Body.Position, out var handle))
+                {
+                    var toHandle = handle - Body.Position;
+                    toHandle.y = 0f;
+                    var distance = toHandle.magnitude;
+                    var direction = distance > 1e-4f ? toHeading * (toHandle / distance) : Vector3.zero;
+                    sensor.AddObservation(direction.x);
+                    sensor.AddObservation(direction.z);
+                    sensor.AddObservation(Mathf.Min(distance / HandleObservationRange, 1f));
+                }
+                else
+                {
+                    sensor.AddObservation(0f);
+                    sensor.AddObservation(0f);
+                    sensor.AddObservation(1f);
+                }
             }
         }
 
@@ -278,7 +298,7 @@ namespace DogTag
             {
                 var move = frozen ? 0f : Mathf.Clamp(a[0], -1f, 1f);
                 var turn = Mathf.Clamp(a[1], -1f, 1f);
-                Sprinting = a[2] > 0f && Stamina > 0f && move > 0.1f;
+                Sprinting = a[2] > 0f && Stamina > 0f && Mathf.Abs(move) > 0.1f;
                 Stamina = Sprinting
                     ? Mathf.Max(0f, Stamina - dt / sprintSeconds)
                     : Mathf.Min(1f, Stamina + dt / staminaRecoverySeconds);

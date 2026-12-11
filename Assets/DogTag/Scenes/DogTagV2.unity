@@ -5251,8 +5251,8 @@ MonoBehaviour:
     tagCooldown: 2
     itSpeedMultiplier: 1.1
     tagReward: 1
-    survivalReward: 1
-    distanceReward: 0.02
+    survivalReward: 2
+    distanceReward: 0.01
     fallPenalty: 0.5
     uprightAssist: 0
     endOnFall: 1
